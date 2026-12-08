@@ -57,9 +57,20 @@ pub fn is_google_placeholder_item(
 /// Converts RSS description/summary markup (including entity-escaped HTML) to plain text.
 /// Feed snippets must never be persisted as raw HTML or rendered as markup in the UI.
 pub fn summary_to_plain_text(value: &str) -> String {
-    let fragment = scraper::Html::parse_fragment(value);
-    let text = fragment.root_element().text().collect::<Vec<_>>().join(" ");
-    text.split_whitespace()
+    // Feeds commonly contain either literal HTML or HTML escaped one or two times.
+    // Parse repeatedly so escaped tags become text nodes, never visible markup.
+    let mut candidate = value.to_string();
+    for _ in 0..3 {
+        let fragment = scraper::Html::parse_fragment(&candidate);
+        let text = fragment.root_element().text().collect::<Vec<_>>().join(" ");
+        if text == candidate || !(text.contains('<') && text.contains('>')) {
+            candidate = text;
+            break;
+        }
+        candidate = text;
+    }
+    candidate
+        .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .trim()
@@ -226,6 +237,15 @@ mod tests {
             "Latest job circular details"
         );
         assert!(!summary_to_plain_text(summary).contains("<a"));
+    }
+
+    #[test]
+    fn strips_entity_escaped_html_from_feed_summaries() {
+        let summary = "&lt;p&gt;Latest &lt;a href=\"https://example.com/story\"&gt;job circular&lt;/a&gt; details&lt;/p&gt;";
+        assert_eq!(
+            summary_to_plain_text(summary),
+            "Latest job circular details"
+        );
     }
 
     #[test]

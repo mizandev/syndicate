@@ -248,6 +248,7 @@ pub struct CanonicalArticle {
     pub source_name: String,
     pub title: String,
     pub content_preview: Option<String>,
+    pub full_content: Option<String>,
     pub published_at: Option<String>,
     pub image_url: Option<String>,
     pub fetch_tier: Option<String>,

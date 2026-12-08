@@ -422,15 +422,26 @@ impl Database {
         )?;
         let rows = stmt.query_map([limit.min(i64::MAX as usize) as i64], |row| {
             let content: Option<String> = row.get(4)?;
+            let full_content = content
+                .map(|value| {
+                    if (value.contains('<') && value.contains('>')) || value.contains("&lt;") {
+                        crate::parser::rss::summary_to_plain_text(&value)
+                    } else {
+                        value
+                    }
+                })
+                .filter(|value| !value.trim().is_empty());
             Ok(CanonicalArticle {
                 id: row.get(0)?,
                 url: row.get(1)?,
                 source_name: row.get(2)?,
                 title: row.get(3)?,
-                content_preview: content
-                    .map(|value| crate::parser::rss::summary_to_plain_text(&value))
+                content_preview: full_content
+                    .as_deref()
+                    .map(crate::parser::rss::summary_to_plain_text)
                     .filter(|value| !value.is_empty())
-                    .map(|value| value.chars().take(320).collect()),
+                    .map(|value| value.chars().take(360).collect()),
+                full_content,
                 published_at: row.get(5)?,
                 image_url: row.get(6)?,
                 fetch_tier: row.get(7)?,

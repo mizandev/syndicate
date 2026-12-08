@@ -93,7 +93,10 @@ impl SyndicateCore {
                 .list_drafts(Some(DraftStatus::Drafted), 50)
                 .unwrap_or_default(),
             pages: self.db.list_facebook_pages().unwrap_or_default(),
-            articles: self.db.list_canonical_articles(50).unwrap_or_default(),
+            articles: self
+                .db
+                .list_canonical_articles(usize::MAX)
+                .unwrap_or_default(),
         }
     }
 }

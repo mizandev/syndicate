@@ -23,6 +23,7 @@ pub struct SyndicateShell {
     route: Route,
     sidebar_collapsed: bool,
     selected_draft_id: Option<i64>,
+    selected_article_id: Option<i64>,
     query_input: Entity<InputState>,
     status_note: Option<SharedString>,
     ingestion_running: bool,
@@ -51,6 +52,7 @@ impl SyndicateShell {
             route: Route::Overview,
             sidebar_collapsed: false,
             selected_draft_id,
+            selected_article_id: None,
             query_input,
             status_note: None,
             ingestion_running: false,
@@ -115,6 +117,38 @@ impl SyndicateShell {
     }
 }
 
+fn open_external_url(raw_url: &str) -> anyhow::Result<()> {
+    let parsed = url::Url::parse(raw_url)?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        anyhow::bail!("Only HTTP and HTTPS article links can be opened.");
+    }
+    let url = parsed.as_str();
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd.exe");
+        // `start` treats its first quoted argument as the window title. Pass an
+        // empty title, then let std::process quote the URL as a single argument.
+        // Do not add literal quote characters here: that double-quotes the URL
+        // for cmd.exe and can turn it into an invalid filesystem path.
+        command.args(["/C", "start", ""]).arg(url);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    command.spawn()?;
+    Ok(())
+}
+
 impl Render for SyndicateShell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let icon_collapsed = self.sidebar_collapsed;
@@ -144,6 +178,8 @@ impl Render for SyndicateShell {
         let entity_handle = cx.entity().downgrade();
         let entity_approve = entity_handle.clone();
         let entity_reject = entity_handle.clone();
+        let entity_select_article = entity_handle.clone();
+        let entity_open_article = entity_handle.clone();
 
         h_flex()
             .size_full()
@@ -342,6 +378,27 @@ impl Render for SyndicateShell {
                                                 view.update(cx, |this, cx| this.start_ingestion(cx));
                                             }
                                         },
+                                        move |article_id, _, cx| {
+                                            if let Some(view) = entity_select_article.upgrade() {
+                                                view.update(cx, |this, cx| {
+                                                    this.selected_article_id = Some(article_id);
+                                                    cx.notify();
+                                                });
+                                            }
+                                        },
+                                        move |url, _, cx| {
+                                            let result = open_external_url(&url);
+                                            if let Some(view) = entity_open_article.upgrade() {
+                                                view.update(cx, |this, cx| {
+                                                    this.status_note = Some(match result {
+                                                        Ok(()) => "Opening original article in your browser.".into(),
+                                                        Err(error) => format!("Could not open article source: {error}").into(),
+                                                    });
+                                                    cx.notify();
+                                                });
+                                            }
+                                        },
+                                        self.selected_article_id,
                                         self.ingestion_running,
                                         cx,
                                     ).into_any_element()

@@ -143,6 +143,9 @@ pub fn render_niches_and_feeds(
     on_toggle_search_term: impl Fn(i64, bool, &mut Window, &mut App) + Clone + 'static,
     on_delete_search_term: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
     on_run_ingestion: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    on_select_article: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
+    on_open_article: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
+    selected_article_id: Option<i64>,
     ingestion_running: bool,
     cx: &App,
 ) -> impl IntoElement {
@@ -231,19 +234,66 @@ pub fn render_niches_and_feeds(
                 .when(snapshot.search_terms.is_empty(), |this| this.child(Label::new("No search terms configured yet. Add a term to create a Google News RSS stream."))),
         )
         .child(
-            section_panel("Recently Discovered Articles", cx)
-                .child(Label::new(format!("{} articles saved locally • showing latest 50", snapshot.articles.len())))
+            section_panel("Article Library", cx)
+                .child(Label::new(format!(
+                    "{} saved articles • all saved records loaded • select an article to read its full extracted text",
+                    snapshot.articles.len()
+                )))
+                .when_some(
+                    selected_article_id.and_then(|id| snapshot.articles.iter().find(|a| a.id == id)),
+                    |panel, article| {
+                        let source_url = article.url.clone();
+                        let open_source = on_open_article.clone();
+                        panel.child(
+                            v_flex()
+                                .gap_2()
+                                .p_3()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().primary)
+                                .bg(cx.theme().background)
+                                .child(div().font_bold().text_lg().child(article.title.clone()))
+                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
+                                    "{} • {} • {}",
+                                    article.source_name,
+                                    article.status,
+                                    article.published_at.as_deref().unwrap_or("date unavailable")
+                                )))
+                                .child(div().text_sm().child(article.full_content.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+                                    article.content_preview.clone().unwrap_or_else(|| "No article text was extracted. Open the source to read the original.".to_string())
+                                })))
+                                .child(Button::new(("open-selected-article-source", article.id as usize))
+                                    .small()
+                                    .label("Open Original Source")
+                                    .on_click(move |_, window, cx| open_source(source_url.clone(), window, cx)))
+                        )
+                    },
+                )
                 .children(snapshot.articles.iter().map(|article| {
                     let title = if article.title.trim().is_empty() { "Untitled article" } else { article.title.as_str() };
-                    v_flex().gap_1().p_2().rounded(cx.theme().radius)
-                        .border_1().border_color(cx.theme().border)
+                    let article_id = article.id;
+                    let select_article = on_select_article.clone();
+                    let open_source = on_open_article.clone();
+                    let source_url = article.url.clone();
+                    let selected = selected_article_id == Some(article.id);
+                    v_flex().gap_1().p_3().rounded(cx.theme().radius)
+                        .border_1().border_color(if selected { cx.theme().primary } else { cx.theme().border })
+                        .bg(if selected { cx.theme().background } else { cx.theme().group_box })
                         .child(div().font_semibold().child(title.to_string()))
                         .child(div().text_xs().text_color(cx.theme().muted_foreground)
                             .child(format!("{} • {} • {}", article.source_name, article.status, article.published_at.as_deref().unwrap_or("date unavailable"))))
                         .when_some(article.content_preview.clone(), |this, preview| this.child(
-                            div().text_xs().text_color(cx.theme().muted_foreground).child(preview)
+                            div().text_sm().text_color(cx.theme().muted_foreground).child(preview)
                         ))
-                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(article.url.clone()))
+                        .child(h_flex().gap_2()
+                            .child(Button::new(("read-article", article_id as usize))
+                                .small()
+                                .label(if selected { "Currently Open" } else { "Read Article" })
+                                .on_click(move |_, window, cx| select_article(article_id, window, cx)))
+                            .child(Button::new(("open-article-source", article_id as usize))
+                                .small()
+                                .label("Open Source")
+                                .on_click(move |_, window, cx| open_source(source_url.clone(), window, cx))))
                 }))
                 .when(snapshot.articles.is_empty(), |this| this.child(Label::new("No articles discovered yet. Run ingestion to retrieve articles from active feeds."))),
         )
