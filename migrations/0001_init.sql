@@ -276,13 +276,13 @@ INSERT OR IGNORE INTO niches (
     id, name, slug, description, topic_keywords, target_language, tone_style, default_hashtags, max_hashtags, source_attribution_label, first_comment_sources
 ) VALUES (
     'niche-tech-ai',
-    'Open Source & Local AI',
-    'open-source-local-ai',
-    'Curated releases, benchmarks, and practical guides on local LLMs, Rust tooling, and zero-cost indie software.',
-    '["local llm","open weights","rust","gpui","sqlite","self-hosted"]',
-    'en',
-    'sharp, builder-focused, zero-hype analysis',
-    '["#OpenSource","#LocalAI","#BuildInPublic"]',
+    'BD Job Syndicate',
+    'bd-job-syndicate',
+    'User-configured job and career updates for Bangladesh.',
+    '["BD Job Syndicate"]',
+    'bn',
+    'clear, factual, helpful',
+    '[]',
     5,
     'Sources:',
     1
@@ -291,14 +291,4 @@ INSERT OR IGNORE INTO niches (
 INSERT OR IGNORE INTO niche_branding (niche_id, post_mode, brand_text) VALUES
 ('niche-tech-ai', 'branded_card', 'SYNDICATE // AI DESK');
 
-INSERT OR IGNORE INTO ingestion_sources (
-    niche_id, source_type, name, feed_url, query_params, poll_interval_minutes, is_active
-) VALUES (
-    'niche-tech-ai',
-    'google_news',
-    'Google News — Open Source AI (EN)',
-    'https://news.google.com/rss/search?q=%22open+source+AI%22+OR+%22local+LLM%22+when:2d&hl=en-US&gl=US&ceid=US:en',
-    '{"q":"\"open source AI\" OR \"local LLM\"","when":"2d","hl":"en-US","gl":"US","ceid":"US:en"}',
-    60,
-    1
-);
+

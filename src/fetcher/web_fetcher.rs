@@ -113,26 +113,35 @@ pub async fn fetch_with_local_fallback(
         }
     }
 
-    if let Some(browser) = find_local_chromium(browser_override)
-        && let Ok(output) = Command::new(browser)
-            .args([
-                "--headless",
-                "--disable-gpu",
-                "--no-sandbox",
-                "--dump-dom",
-                url,
-            ])
-            .output()
-            .await
-        && output.status.success()
-    {
-        let html = String::from_utf8_lossy(&output.stdout).into_owned();
-        if !html.trim().is_empty() && !is_waf_challenge(&html) {
-            return FetchResult {
-                html,
-                status: 200,
-                tier_used: "local_headless_browser",
-            };
+    if let Some(browser) = find_local_chromium(browser_override) {
+        // A headless browser process can otherwise wait indefinitely on a stalled page.
+        let browser_result = tokio::time::timeout(
+            Duration::from_secs(20),
+            Command::new(browser)
+                .args([
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--virtual-time-budget=8000",
+                    "--dump-dom",
+                    url,
+                ])
+                .output(),
+        )
+        .await;
+
+        if let Ok(Ok(output)) = browser_result
+            && output.status.success()
+        {
+            let html = String::from_utf8_lossy(&output.stdout).into_owned();
+            if !html.trim().is_empty() && !is_waf_challenge(&html) {
+                return FetchResult {
+                    html,
+                    status: 200,
+                    tier_used: "local_headless_browser",
+                };
+            }
         }
     }
 

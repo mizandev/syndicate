@@ -133,7 +133,9 @@ async fn ingest_feed(
         }
     };
 
-    for item in parse_feed_items(&xml) {
+    // Bound per-feed work so one large feed cannot monopolize a manual run.
+    // Article extraction remains sequential for now; the cap keeps latency predictable.
+    for item in parse_feed_items(&xml).into_iter().take(20) {
         report.items_seen += 1;
         let feed_base = match url::Url::parse(feed_url) {
             Ok(base) => base,
@@ -156,7 +158,11 @@ async fn ingest_feed(
             continue;
         }
 
-        let mut content = item.summary.clone();
+        let mut content = item
+            .summary
+            .as_deref()
+            .map(crate::parser::rss::summary_to_plain_text)
+            .filter(|text| !text.is_empty());
         let mut image = None;
         let mut published = item.published_at.clone();
         let mut source_name = if item.source_name.trim().is_empty() {

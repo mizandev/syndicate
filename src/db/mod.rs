@@ -13,6 +13,7 @@ use crate::domain::{
 
 const INIT_SQL: &str = include_str!("../../migrations/0001_init.sql");
 const SEARCH_TERMS_SQL: &str = include_str!("../../migrations/0002_niche_search_terms.sql");
+const DEFAULT_TERM_SQL: &str = include_str!("../../migrations/0003_bd_job_syndicate_default.sql");
 
 /// Thread-safe handle to Syndicate's local SQLite database.
 pub struct Database {
@@ -65,6 +66,29 @@ impl Database {
         }
         conn.execute_batch(SEARCH_TERMS_SQL)
             .context("failed to apply niche search-term migration")?;
+
+        // One-time normalization: no seeded/demo terms; only BD Job Syndicate initially.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS app_migrations (
+                version TEXT PRIMARY KEY,
+                applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );",
+        )?;
+        let default_term_migration_applied: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM app_migrations WHERE version='0003_bd_job_syndicate_default')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !default_term_migration_applied {
+            conn.execute_batch("BEGIN IMMEDIATE;")?;
+            match conn.execute_batch(DEFAULT_TERM_SQL) {
+                Ok(()) => conn.execute_batch("COMMIT;")?,
+                Err(error) => {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(error.into());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -403,7 +427,10 @@ impl Database {
                 url: row.get(1)?,
                 source_name: row.get(2)?,
                 title: row.get(3)?,
-                content_preview: content.map(|value| value.chars().take(320).collect()),
+                content_preview: content
+                    .map(|value| crate::parser::rss::summary_to_plain_text(&value))
+                    .filter(|value| !value.is_empty())
+                    .map(|value| value.chars().take(320).collect()),
                 published_at: row.get(5)?,
                 image_url: row.get(6)?,
                 fetch_tier: row.get(7)?,
@@ -539,10 +566,29 @@ mod tests {
         let db = Database::open_in_memory().expect("open memory db");
         let metrics = db.overview_metrics().expect("metrics");
         assert_eq!(metrics.active_niches, 1);
-        assert!(metrics.active_sources >= 6);
+        assert_eq!(metrics.active_sources, 1);
         let niches = db.list_niches().expect("niches");
-        assert_eq!(niches[0].slug, "open-source-local-ai");
+        assert_eq!(niches[0].slug, "bd-job-syndicate");
         assert_eq!(niches[0].target_country, "BD");
+        let terms = db
+            .list_search_terms(&niches[0].id)
+            .expect("default search term");
+        assert_eq!(terms.len(), 1);
+        assert_eq!(terms[0].term, "BD Job Syndicate");
+
+        // Removing the default must remain respected on later app launches.
+        db.delete_search_term(terms[0].id)
+            .expect("remove default term");
+        {
+            let conn = db.conn.lock().expect("sqlite mutex poisoned");
+            Database::apply_migrations(&conn).expect("reapply migrations");
+        }
+        assert!(
+            db.list_search_terms(&niches[0].id)
+                .expect("terms after migration")
+                .is_empty(),
+            "startup migrations must not recreate a removed search term"
+        );
     }
 
     #[test]

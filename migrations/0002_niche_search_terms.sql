@@ -11,12 +11,7 @@ CREATE TABLE IF NOT EXISTS niche_search_terms (
 );
 CREATE INDEX IF NOT EXISTS idx_niche_search_terms_niche ON niche_search_terms(niche_id, is_active, id);
 
--- Convert existing niche topic keywords into manageable Google News streams once.
-INSERT OR IGNORE INTO niche_search_terms (niche_id, term, is_active, poll_interval_minutes)
-SELECT n.id, trim(j.value), n.is_active, 30
-FROM niches n, json_each(n.topic_keywords) j
-WHERE trim(CAST(j.value AS TEXT)) <> '';
-
+-- Initial/default search terms are seeded by the versioned application migration, not on every launch.
 -- Re-home legacy Google News source rows as search-term records. From this
 -- migration onward, Google News is generated from niche terms rather than
 -- stored as a manually maintained feed URL.

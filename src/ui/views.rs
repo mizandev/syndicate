@@ -228,7 +228,7 @@ pub fn render_niches_and_feeds(
                                 .label("Remove")
                                 .on_click(move |_, window, cx| remove(term_id, window, cx))))
                 }))
-                .when(snapshot.search_terms.is_empty(), |this| this.child(Label::new("No search terms configured yet. Existing niche keywords are migrated into this list automatically."))),
+                .when(snapshot.search_terms.is_empty(), |this| this.child(Label::new("No search terms configured yet. Add a term to create a Google News RSS stream."))),
         )
         .child(
             section_panel("Recently Discovered Articles", cx)

@@ -54,6 +54,18 @@ pub fn is_google_placeholder_item(
     false
 }
 
+/// Converts RSS description/summary markup (including entity-escaped HTML) to plain text.
+/// Feed snippets must never be persisted as raw HTML or rendered as markup in the UI.
+pub fn summary_to_plain_text(value: &str) -> String {
+    let fragment = scraper::Html::parse_fragment(value);
+    let text = fragment.root_element().text().collect::<Vec<_>>().join(" ");
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_string()
+}
+
 /// Parses RSS `<item>` or Atom `<entry>` nodes into normalized `ParsedFeedItem` entries.
 pub fn parse_feed_items(xml: &str) -> Vec<ParsedFeedItem> {
     let mut reader = Reader::from_str(xml);
@@ -204,6 +216,17 @@ fn append_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_html_from_feed_summaries() {
+        let summary =
+            r#"<p>Latest <a href="https://example.com/story">job circular</a> details</p>"#;
+        assert_eq!(
+            summary_to_plain_text(summary),
+            "Latest job circular details"
+        );
+        assert!(!summary_to_plain_text(summary).contains("<a"));
+    }
 
     #[test]
     fn parses_rss_and_filters_google_placeholder() {

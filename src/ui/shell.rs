@@ -1,5 +1,5 @@
 //! Main GPUI Kit desktop window shell for Syndicate.
-
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, Theme, ThemeMode,
     button::Button,
@@ -274,6 +274,7 @@ impl Render for SyndicateShell {
                         div()
                             .flex_1()
                             .min_h_0()
+                            .overflow_y_scrollbar()
                             .child(match self.route {
                                 Route::Overview => views::render_overview(&self.snapshot, cx).into_any_element(),
                                 Route::NichesAndFeeds => {
