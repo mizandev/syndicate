@@ -43,11 +43,9 @@ pub async fn resolve_google_news_url(client: &Client, google_url: &str) -> Strin
         return google_url.to_string();
     };
 
-    let data_p_re = Regex::new(r#"(?s)<c-wiz[^>]+data-p=(["'])(.*?)\1"#).unwrap();
-    let Some(caps) = data_p_re.captures(&html) else {
+    let Some(raw_data_p) = extract_data_p_attribute(&html) else {
         return google_url.to_string();
     };
-    let raw_data_p = caps.get(2).map(|m| m.as_str()).unwrap_or_default();
     let json_str = raw_data_p
         .replace("&quot;", "\"")
         .replace("%.@.", "[\"garturlreq\",");
@@ -108,4 +106,47 @@ pub async fn resolve_google_news_url(client: &Client, google_url: &str) -> Strin
     }
 
     google_url.to_string()
+}
+
+/// Extracts Google's `data-p` attribute while supporting either quote style.
+/// The Rust `regex` crate does not support backreferences, so the quote styles
+/// are matched with separate expressions instead of trying to match a closing
+/// quote identical to the opening quote.
+fn extract_data_p_attribute(html: &str) -> Option<&str> {
+    let double_quoted = Regex::new(r#"(?s)<c-wiz[^>]+data-p="([^"]*)""#).ok()?;
+    if let Some(value) = double_quoted.captures(html).and_then(|caps| caps.get(1)) {
+        return Some(value.as_str());
+    }
+
+    let single_quoted = Regex::new(r"(?s)<c-wiz[^>]+data-p='([^']*)'").ok()?;
+    single_quoted
+        .captures(html)
+        .and_then(|caps| caps.get(1))
+        .map(|value| value.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_data_p_attribute;
+
+    #[test]
+    fn extracts_double_quoted_data_p_attribute() {
+        assert_eq!(
+            extract_data_p_attribute(r#"<c-wiz class="x" data-p="payload&amp;value">"#),
+            Some("payload&amp;value")
+        );
+    }
+
+    #[test]
+    fn extracts_single_quoted_data_p_attribute() {
+        assert_eq!(
+            extract_data_p_attribute("<c-wiz class='x' data-p='payload&amp;value'>"),
+            Some("payload&amp;value")
+        );
+    }
+
+    #[test]
+    fn returns_none_when_data_p_attribute_is_missing() {
+        assert_eq!(extract_data_p_attribute("<c-wiz class=\"x\">"), None);
+    }
 }

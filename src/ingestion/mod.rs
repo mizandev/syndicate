@@ -20,3 +20,211 @@ pub fn build_niche_search_url(niche: &Niche, term: &NicheSearchTerm) -> String {
     })
     .url
 }
+
+/// Result summary for one manual or scheduled ingestion pass.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct IngestionReport {
+    pub feeds_checked: usize,
+    pub feed_errors: usize,
+    pub items_seen: usize,
+    pub articles_saved: usize,
+    pub duplicates_skipped: usize,
+    pub article_fetch_failures: usize,
+}
+
+/// Runs one complete local ingestion pass over active niche search terms and optional RSS feeds.
+/// Network work is asynchronous; database writes remain short, serialized SQLite operations.
+pub async fn run_ingestion_once(
+    db: &crate::db::Database,
+    browser_override: Option<&str>,
+) -> anyhow::Result<IngestionReport> {
+    use std::time::Duration;
+
+    let client = reqwest::Client::builder()
+        .user_agent("Syndicate/0.1 (+local content research)")
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(25))
+        .redirect(reqwest::redirect::Policy::limited(8))
+        .build()?;
+    let niches = db.list_niches()?;
+    let sources = db.list_sources()?;
+    let mut report = IngestionReport::default();
+
+    // Search terms are first-class streams and inherit locale from their owning niche.
+    for niche in niches.iter().filter(|n| n.is_active) {
+        for term in db
+            .list_search_terms(&niche.id)?
+            .into_iter()
+            .filter(|t| t.is_active)
+        {
+            let feed_url = build_niche_search_url(niche, &term);
+            ingest_feed(
+                db,
+                &client,
+                &feed_url,
+                &niche.name,
+                browser_override,
+                &mut report,
+            )
+            .await?;
+        }
+    }
+
+    // Direct RSS/Atom feeds are additive; Google News remains the default provider.
+    for source in sources
+        .iter()
+        .filter(|s| s.is_active && s.feed_url.is_some())
+    {
+        if let Some(niche_id) = source.niche_id.as_deref()
+            && !niches.iter().any(|n| n.id == niche_id && n.is_active)
+        {
+            continue;
+        }
+        let Some(feed_url) = source.feed_url.as_deref() else {
+            continue;
+        };
+        ingest_feed(
+            db,
+            &client,
+            feed_url,
+            &source.name,
+            browser_override,
+            &mut report,
+        )
+        .await?;
+    }
+
+    Ok(report)
+}
+
+async fn ingest_feed(
+    db: &crate::db::Database,
+    client: &reqwest::Client,
+    feed_url: &str,
+    fallback_source: &str,
+    browser_override: Option<&str>,
+    report: &mut IngestionReport,
+) -> anyhow::Result<()> {
+    use crate::extraction::extract_article;
+    use crate::fetcher::{fetch_with_local_fallback, is_google_news_url, resolve_google_news_url};
+    use crate::parser::parse_feed_items;
+    use sha2::{Digest, Sha256};
+
+    report.feeds_checked += 1;
+    let response = match client.get(feed_url).send().await {
+        Ok(response) if response.status().is_success() => response,
+        Ok(response) => {
+            report.feed_errors += 1;
+            tracing::warn!(url = feed_url, status = %response.status(), "RSS feed request failed");
+            return Ok(());
+        }
+        Err(error) => {
+            report.feed_errors += 1;
+            tracing::warn!(url = feed_url, error = %error, "RSS feed request failed");
+            return Ok(());
+        }
+    };
+    let xml = match response.text().await {
+        Ok(xml) => xml,
+        Err(error) => {
+            report.feed_errors += 1;
+            tracing::warn!(url = feed_url, error = %error, "RSS feed body could not be read");
+            return Ok(());
+        }
+    };
+
+    for item in parse_feed_items(&xml) {
+        report.items_seen += 1;
+        let feed_base = match url::Url::parse(feed_url) {
+            Ok(base) => base,
+            Err(_) => continue,
+        };
+        let absolute_item_url = match url::Url::parse(&item.link) {
+            Ok(url) => url.to_string(),
+            Err(_) => match feed_base.join(&item.link) {
+                Ok(url) => url.to_string(),
+                Err(_) => continue,
+            },
+        };
+        let resolved = resolve_google_news_url(client, &absolute_item_url).await;
+        let mut canonical_url = resolved.trim().to_string();
+        if let Ok(mut parsed) = url::Url::parse(&canonical_url) {
+            parsed.set_fragment(None);
+            canonical_url = parsed.to_string();
+        }
+        if canonical_url.is_empty() {
+            continue;
+        }
+
+        let mut content = item.summary.clone();
+        let mut image = None;
+        let mut published = item.published_at.clone();
+        let mut source_name = if item.source_name.trim().is_empty() {
+            fallback_source.to_string()
+        } else {
+            item.source_name.clone()
+        };
+        let mut title_clean = item.title_clean.clone();
+        let mut fetch_tier = "feed_metadata".to_string();
+        let mut status = "new".to_string();
+
+        if !is_google_news_url(&canonical_url) {
+            let fetched = fetch_with_local_fallback(client, &canonical_url, browser_override).await;
+            if !fetched.html.is_empty() {
+                match extract_article(&fetched.html, &canonical_url) {
+                    Ok(article) => {
+                        if let Some(url) = article.canonical_url.as_deref()
+                            && !url.is_empty()
+                        {
+                            canonical_url = url.to_string();
+                        }
+                        if let Some(title) = article.title.as_deref()
+                            && !title.trim().is_empty()
+                        {
+                            title_clean = title.trim().to_string();
+                        }
+                        if !article.article_text.trim().is_empty() {
+                            content = Some(article.article_text);
+                            status = "enriched".to_string();
+                        }
+                        image = article.lead_image;
+                        published = article.published_at.or(published);
+                        source_name = article.site_name.unwrap_or(source_name);
+                        fetch_tier = fetched.tier_used.to_string();
+                    }
+                    Err(_) => {
+                        report.article_fetch_failures += 1;
+                        fetch_tier = format!("{}:extraction_failed", fetched.tier_used);
+                    }
+                }
+            } else {
+                report.article_fetch_failures += 1;
+                fetch_tier = fetched.tier_used.to_string();
+            }
+        }
+
+        let digest = Sha256::digest(canonical_url.as_bytes());
+        let url_hash = digest
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let saved = db.save_canonical_item(
+            &canonical_url,
+            &url_hash,
+            &source_name,
+            &item.title_raw,
+            &title_clean,
+            content.as_deref().filter(|s| !s.trim().is_empty()),
+            published.as_deref(),
+            image.as_deref(),
+            Some(&fetch_tier),
+            &status,
+        )?;
+        if saved {
+            report.articles_saved += 1;
+        } else {
+            report.duplicates_skipped += 1;
+        }
+    }
+    Ok(())
+}

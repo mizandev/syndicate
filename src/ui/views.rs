@@ -142,6 +142,8 @@ pub fn render_niches_and_feeds(
     on_add_search_term: impl Fn(&mut Window, &mut App) + Clone + 'static,
     on_toggle_search_term: impl Fn(i64, bool, &mut Window, &mut App) + Clone + 'static,
     on_delete_search_term: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
+    on_run_ingestion: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    ingestion_running: bool,
     cx: &App,
 ) -> impl IntoElement {
     let preview_query = query_input.read(cx).value().to_string();
@@ -169,8 +171,17 @@ pub fn render_niches_and_feeds(
         .url
     };
 
+    let run_ingestion = on_run_ingestion.clone();
     v_flex()
         .gap_4()
+        .child(
+            section_panel("Ingestion", cx)
+                .child(Label::new("Fetch active Google News search streams and optional RSS/Atom feeds, resolve article URLs, extract content, and save new articles locally."))
+                .child(Button::new("run-ingestion-once")
+                    .primary()
+                    .label(if ingestion_running { "Ingestion Running..." } else { "Run Ingestion Now" })
+                    .on_click(move |_, window, cx| run_ingestion(window, cx))),
+        )
         .child(
             section_panel("Declarative Google News Query Preview", cx)
                 .child(Input::new(query_input))
@@ -218,6 +229,23 @@ pub fn render_niches_and_feeds(
                                 .on_click(move |_, window, cx| remove(term_id, window, cx))))
                 }))
                 .when(snapshot.search_terms.is_empty(), |this| this.child(Label::new("No search terms configured yet. Existing niche keywords are migrated into this list automatically."))),
+        )
+        .child(
+            section_panel("Recently Discovered Articles", cx)
+                .child(Label::new(format!("{} articles saved locally • showing latest 50", snapshot.articles.len())))
+                .children(snapshot.articles.iter().map(|article| {
+                    let title = if article.title.trim().is_empty() { "Untitled article" } else { article.title.as_str() };
+                    v_flex().gap_1().p_2().rounded(cx.theme().radius)
+                        .border_1().border_color(cx.theme().border)
+                        .child(div().font_semibold().child(title.to_string()))
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                            .child(format!("{} • {} • {}", article.source_name, article.status, article.published_at.as_deref().unwrap_or("date unavailable"))))
+                        .when_some(article.content_preview.clone(), |this, preview| this.child(
+                            div().text_xs().text_color(cx.theme().muted_foreground).child(preview)
+                        ))
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(article.url.clone()))
+                }))
+                .when(snapshot.articles.is_empty(), |this| this.child(Label::new("No articles discovered yet. Run ingestion to retrieve articles from active feeds."))),
         )
         .child(
             section_panel("Configured Ingestion Sources", cx).children(

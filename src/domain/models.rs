@@ -239,3 +239,18 @@ pub struct NicheSearchTerm {
     pub created_at: String,
     pub updated_at: String,
 }
+
+/// A locally stored article discovered by an ingestion run.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CanonicalArticle {
+    pub id: i64,
+    pub url: String,
+    pub source_name: String,
+    pub title: String,
+    pub content_preview: Option<String>,
+    pub published_at: Option<String>,
+    pub image_url: Option<String>,
+    pub fetch_tier: Option<String>,
+    pub status: String,
+    pub created_at: String,
+}

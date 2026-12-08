@@ -7,8 +7,8 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, params};
 
 use crate::domain::{
-    DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft, NicheSearchTerm,
-    OverviewMetrics, PostMode,
+    CanonicalArticle, DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft,
+    NicheSearchTerm, OverviewMetrics, PostMode,
 };
 
 const INIT_SQL: &str = include_str!("../../migrations/0001_init.sql");
@@ -351,6 +351,70 @@ impl Database {
     }
 
     /// Lists drafts filtered optionally by status (or all when `status_filter` is `None`).
+
+    /// Persists a discovered article once per canonical URL. Returns true only for a new row.
+    pub fn save_canonical_item(
+        &self,
+        url_origin: &str,
+        url_hash: &str,
+        source_name: &str,
+        title_raw: &str,
+        title_clean: &str,
+        full_content: Option<&str>,
+        published_at: Option<&str>,
+        url_img_lead: Option<&str>,
+        fetch_tier: Option<&str>,
+        status: &str,
+    ) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let changed = conn.execute(
+            "INSERT OR IGNORE INTO canonical_items
+             (url_origin, url_hash, source_name, title_raw, title_clean, full_content,
+              published_at, url_img_lead, fetch_tier, status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                url_origin,
+                url_hash,
+                source_name,
+                title_raw,
+                title_clean,
+                full_content,
+                published_at,
+                url_img_lead,
+                fetch_tier,
+                status
+            ],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Lists recently discovered canonical articles for the desktop review workflow.
+    pub fn list_canonical_articles(&self, limit: usize) -> Result<Vec<CanonicalArticle>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, url_origin, source_name, title_clean, full_content, published_at,
+                    url_img_lead, fetch_tier, status, created_at
+             FROM canonical_items ORDER BY created_at DESC, id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit.min(i64::MAX as usize) as i64], |row| {
+            let content: Option<String> = row.get(4)?;
+            Ok(CanonicalArticle {
+                id: row.get(0)?,
+                url: row.get(1)?,
+                source_name: row.get(2)?,
+                title: row.get(3)?,
+                content_preview: content.map(|value| value.chars().take(320).collect()),
+                published_at: row.get(5)?,
+                image_url: row.get(6)?,
+                fetch_tier: row.get(7)?,
+                status: row.get(8)?,
+                created_at: row.get(9)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
     pub fn list_drafts(
         &self,
         status_filter: Option<DraftStatus>,
@@ -479,6 +543,52 @@ mod tests {
         let niches = db.list_niches().expect("niches");
         assert_eq!(niches[0].slug, "open-source-local-ai");
         assert_eq!(niches[0].target_country, "BD");
+    }
+
+    #[test]
+    fn canonical_items_are_deduplicated_by_url_hash() {
+        let db = Database::open_in_memory().expect("open memory db");
+        let args = (
+            "https://example.com/story",
+            "stable-sha256-hash",
+            "Example News",
+            "A story",
+            "A story",
+        );
+        assert!(
+            db.save_canonical_item(
+                args.0,
+                args.1,
+                args.2,
+                args.3,
+                args.4,
+                Some("Article body"),
+                None,
+                None,
+                Some("direct_desktop"),
+                "enriched",
+            )
+            .unwrap()
+        );
+        assert!(
+            !db.save_canonical_item(
+                args.0,
+                args.1,
+                args.2,
+                args.3,
+                args.4,
+                Some("Article body"),
+                None,
+                None,
+                Some("direct_desktop"),
+                "enriched",
+            )
+            .unwrap()
+        );
+        let listed = db.list_canonical_articles(10).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].title, "A story");
+        assert_eq!(listed[0].content_preview.as_deref(), Some("Article body"));
     }
 
     #[test]

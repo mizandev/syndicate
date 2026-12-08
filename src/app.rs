@@ -8,7 +8,8 @@ use directories::ProjectDirs;
 
 use crate::db::Database;
 use crate::domain::{
-    DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft, NicheSearchTerm, OverviewMetrics,
+    CanonicalArticle, DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft,
+    NicheSearchTerm, OverviewMetrics,
 };
 
 /// Active navigation workstation in Syndicate's sidebar.
@@ -92,6 +93,7 @@ impl SyndicateCore {
                 .list_drafts(Some(DraftStatus::Drafted), 50)
                 .unwrap_or_default(),
             pages: self.db.list_facebook_pages().unwrap_or_default(),
+            articles: self.db.list_canonical_articles(50).unwrap_or_default(),
         }
     }
 }
@@ -104,6 +106,7 @@ pub struct AppSnapshot {
     pub search_terms: Vec<NicheSearchTerm>,
     pub drafts: Vec<NicheDraft>,
     pub pages: Vec<FacebookPage>,
+    pub articles: Vec<CanonicalArticle>,
 }
 
 fn resolve_data_dir() -> PathBuf {

@@ -25,6 +25,7 @@ pub struct SyndicateShell {
     selected_draft_id: Option<i64>,
     query_input: Entity<InputState>,
     status_note: Option<SharedString>,
+    ingestion_running: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -52,6 +53,7 @@ impl SyndicateShell {
             selected_draft_id,
             query_input,
             status_note: None,
+            ingestion_running: false,
             _subscriptions: vec![sub],
         }
     }
@@ -63,6 +65,37 @@ impl SyndicateShell {
         }
         self.status_note = Some("Refreshed local SQLite snapshot.".into());
         cx.notify();
+    }
+
+    fn start_ingestion(&mut self, cx: &mut Context<Self>) {
+        if self.ingestion_running {
+            return;
+        }
+        self.ingestion_running = true;
+        self.status_note = Some("Ingestion started. Fetching active feeds...".into());
+        let db = self.core.db.clone();
+        let runtime = self.core.runtime.handle().clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = runtime.spawn(async move {
+                crate::ingestion::run_ingestion_once(&db, None).await
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.ingestion_running = false;
+                let note = match result {
+                    Ok(Ok(report)) => format!(
+                        "Ingestion complete: {} feeds, {} items, {} saved, {} duplicates, {} fetch failures, {} feed errors.",
+                        report.feeds_checked, report.items_seen, report.articles_saved,
+                        report.duplicates_skipped, report.article_fetch_failures, report.feed_errors
+                    ),
+                    Ok(Err(error)) => format!("Ingestion failed: {error}"),
+                    Err(error) => format!("Ingestion task failed: {error}"),
+                };
+                this.snapshot = this.core.snapshot();
+                this.status_note = Some(note.into());
+                cx.notify();
+            });
+        }).detach();
     }
 
     fn nav_item(
@@ -247,6 +280,7 @@ impl Render for SyndicateShell {
                                     let add_term_entity = cx.entity().downgrade();
                                     let toggle_term_entity = cx.entity().downgrade();
                                     let delete_term_entity = cx.entity().downgrade();
+                                    let run_ingestion_entity = cx.entity().downgrade();
                                     views::render_niches_and_feeds(
                                         &self.snapshot,
                                         &self.query_input,
@@ -302,6 +336,12 @@ impl Render for SyndicateShell {
                                                 });
                                             }
                                         },
+                                        move |_, cx| {
+                                            if let Some(view) = run_ingestion_entity.upgrade() {
+                                                view.update(cx, |this, cx| this.start_ingestion(cx));
+                                            }
+                                        },
+                                        self.ingestion_running,
                                         cx,
                                     ).into_any_element()
                                 }
