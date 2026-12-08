@@ -7,10 +7,12 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, params};
 
 use crate::domain::{
-    DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft, OverviewMetrics, PostMode,
+    DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft, NicheSearchTerm,
+    OverviewMetrics, PostMode,
 };
 
 const INIT_SQL: &str = include_str!("../../migrations/0001_init.sql");
+const SEARCH_TERMS_SQL: &str = include_str!("../../migrations/0002_niche_search_terms.sql");
 
 /// Thread-safe handle to Syndicate's local SQLite database.
 pub struct Database {
@@ -30,6 +32,7 @@ impl Database {
             .with_context(|| format!("failed to open sqlite db: {}", path_ref.display()))?;
         conn.execute_batch(INIT_SQL)
             .context("failed to initialize sqlite schema")?;
+        Self::apply_migrations(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
             db_path: Some(path_ref.to_path_buf()),
@@ -41,10 +44,28 @@ impl Database {
         let conn = Connection::open_in_memory().context("failed to open in-memory sqlite")?;
         conn.execute_batch(INIT_SQL)
             .context("failed to initialize in-memory sqlite schema")?;
+        Self::apply_migrations(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
             db_path: None,
         })
+    }
+
+    fn apply_migrations(conn: &Connection) -> Result<()> {
+        let has_country: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('niches') WHERE name='target_country')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_country {
+            conn.execute(
+                "ALTER TABLE niches ADD COLUMN target_country TEXT NOT NULL DEFAULT 'BD'",
+                [],
+            )?;
+        }
+        conn.execute_batch(SEARCH_TERMS_SQL)
+            .context("failed to apply niche search-term migration")?;
+        Ok(())
     }
 
     pub fn db_path(&self) -> Option<&Path> {
@@ -54,7 +75,8 @@ impl Database {
     /// Reads a setting string from `global_settings`.
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
-        let mut stmt = conn.prepare("SELECT setting_value FROM global_settings WHERE setting_key = ?1")?;
+        let mut stmt =
+            conn.prepare("SELECT setting_value FROM global_settings WHERE setting_key = ?1")?;
         let mut rows = stmt.query(params![key])?;
         if let Some(row) = rows.next()? {
             Ok(Some(row.get(0)?))
@@ -88,13 +110,17 @@ impl Database {
 
         Ok(OverviewMetrics {
             active_niches: count("SELECT COUNT(*) FROM niches WHERE is_active = 1")?,
-            active_sources: count("SELECT COUNT(*) FROM ingestion_sources WHERE is_active = 1")?,
+            active_sources: count(
+                "SELECT (SELECT COUNT(*) FROM ingestion_sources WHERE is_active = 1 AND source_type != 'google_news') + (SELECT COUNT(*) FROM niche_search_terms WHERE is_active = 1)",
+            )?,
             canonical_items: count("SELECT COUNT(*) FROM canonical_items")?,
             drafts_pending_review: count(
                 "SELECT COUNT(*) FROM niche_drafts WHERE status IN ('new', 'drafted')",
             )?,
             drafts_approved: count("SELECT COUNT(*) FROM niche_drafts WHERE status = 'approved'")?,
-            drafts_published: count("SELECT COUNT(*) FROM niche_drafts WHERE status = 'published'")?,
+            drafts_published: count(
+                "SELECT COUNT(*) FROM niche_drafts WHERE status = 'published'",
+            )?,
             connected_pages: count("SELECT COUNT(*) FROM facebook_pages WHERE is_active = 1")?,
             active_ai_keys: count(
                 "SELECT COUNT(*) FROM system_secrets WHERE is_active = 1 AND provider != 'facebook_app'",
@@ -108,7 +134,7 @@ impl Database {
         let mut stmt = conn.prepare(
             "SELECT id, name, slug, description, topic_keywords, target_language, tone_style,
                     default_hashtags, max_hashtags, source_attribution_label,
-                    first_comment_sources, is_active
+                    first_comment_sources, is_active, target_country
              FROM niches
              ORDER BY name ASC",
         )?;
@@ -129,10 +155,12 @@ impl Database {
                 source_attribution_label: row.get(9)?,
                 first_comment_sources: row.get::<_, i64>(10)? == 1,
                 is_active: row.get::<_, i64>(11)? == 1,
+                target_country: row.get(12)?,
             })
         })?;
 
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
     }
 
     /// Inserts or updates a niche using its stable ID. JSON fields are serialized here so
@@ -142,23 +170,107 @@ impl Database {
         conn.execute(
             "INSERT INTO niches (id, name, slug, description, topic_keywords, target_language,
                 tone_style, default_hashtags, max_hashtags, source_attribution_label,
-                first_comment_sources, is_active, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, datetime('now'))
+                first_comment_sources, is_active, target_country, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, datetime('now'))
              ON CONFLICT(id) DO UPDATE SET name=excluded.name, slug=excluded.slug,
                 description=excluded.description, topic_keywords=excluded.topic_keywords,
                 target_language=excluded.target_language, tone_style=excluded.tone_style,
                 default_hashtags=excluded.default_hashtags, max_hashtags=excluded.max_hashtags,
                 source_attribution_label=excluded.source_attribution_label,
                 first_comment_sources=excluded.first_comment_sources,
-                is_active=excluded.is_active, updated_at=datetime('now')",
+                is_active=excluded.is_active, target_country=excluded.target_country, updated_at=datetime('now')",
             params![
                 niche.id, niche.name, niche.slug, niche.description,
                 serde_json::to_string(&niche.topic_keywords)?, niche.target_language, niche.tone_style,
                 serde_json::to_string(&niche.default_hashtags)?, niche.max_hashtags as i64,
-                niche.source_attribution_label, niche.first_comment_sources as i64, niche.is_active as i64
+                niche.source_attribution_label, niche.first_comment_sources as i64, niche.is_active as i64,
+                niche.target_country.trim().to_uppercase()
             ],
         )?;
         Ok(())
+    }
+
+    /// Deletes a niche and its dependent configuration through foreign-key cascades.
+    pub fn delete_niche(&self, niche_id: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute("DELETE FROM niches WHERE id=?1", params![niche_id])? > 0)
+    }
+
+    /// Lists first-class Google News search terms for one niche.
+    pub fn list_search_terms(&self, niche_id: &str) -> Result<Vec<NicheSearchTerm>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, niche_id, term, is_active, poll_interval_minutes, created_at, updated_at
+             FROM niche_search_terms WHERE niche_id=?1 ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![niche_id], |row| {
+            Ok(NicheSearchTerm {
+                id: row.get(0)?,
+                niche_id: row.get(1)?,
+                term: row.get(2)?,
+                is_active: row.get::<_, i64>(3)? == 1,
+                poll_interval_minutes: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Creates or updates one search term. Duplicate terms within a niche are rejected by SQLite.
+    pub fn save_search_term(&self, term: &NicheSearchTerm) -> Result<i64> {
+        let cleaned = term.term.trim();
+        anyhow::ensure!(!cleaned.is_empty(), "search term cannot be empty");
+        anyhow::ensure!(
+            term.poll_interval_minutes >= 5,
+            "poll interval must be at least 5 minutes"
+        );
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        if term.id > 0 {
+            let changed = conn.execute(
+                "UPDATE niche_search_terms SET niche_id=?1, term=?2, is_active=?3,
+                 poll_interval_minutes=?4, updated_at=datetime('now') WHERE id=?5",
+                params![
+                    term.niche_id,
+                    cleaned,
+                    term.is_active as i64,
+                    term.poll_interval_minutes,
+                    term.id
+                ],
+            )?;
+            anyhow::ensure!(changed > 0, "search term not found");
+            Ok(term.id)
+        } else {
+            conn.execute(
+                "INSERT INTO niche_search_terms (niche_id, term, is_active, poll_interval_minutes)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    term.niche_id,
+                    cleaned,
+                    term.is_active as i64,
+                    term.poll_interval_minutes
+                ],
+            )?;
+            Ok(conn.last_insert_rowid())
+        }
+    }
+
+    /// Enables or disables a search term without deleting its history/configuration.
+    pub fn set_search_term_active(&self, term_id: i64, active: bool) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute(
+            "UPDATE niche_search_terms SET is_active=?1, updated_at=datetime('now') WHERE id=?2",
+            params![active as i64, term_id],
+        )? > 0)
+    }
+
+    pub fn delete_search_term(&self, term_id: i64) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute(
+            "DELETE FROM niche_search_terms WHERE id=?1",
+            params![term_id],
+        )? > 0)
     }
 
     /// Creates or updates an ingestion source. Returns its SQLite row ID.
@@ -168,8 +280,16 @@ impl Database {
             conn.execute(
                 "UPDATE ingestion_sources SET niche_id=?1, source_type=?2, name=?3, feed_url=?4,
                     poll_interval_minutes=?5, is_active=?6, last_error=?7 WHERE id=?8",
-                params![source.niche_id, source.source_type, source.name, source.feed_url,
-                    source.poll_interval_minutes, source.is_active as i64, source.last_error, source.id],
+                params![
+                    source.niche_id,
+                    source.source_type,
+                    source.name,
+                    source.feed_url,
+                    source.poll_interval_minutes,
+                    source.is_active as i64,
+                    source.last_error,
+                    source.id
+                ],
             )?;
             Ok(source.id)
         } else {
@@ -186,7 +306,10 @@ impl Database {
     /// Deletes an ingestion source by ID.
     pub fn delete_source(&self, source_id: i64) -> Result<bool> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
-        Ok(conn.execute("DELETE FROM ingestion_sources WHERE id=?1", params![source_id])? > 0)
+        Ok(conn.execute(
+            "DELETE FROM ingestion_sources WHERE id=?1",
+            params![source_id],
+        )? > 0)
     }
 
     /// Updates editable draft copy before approval/publishing.
@@ -223,11 +346,16 @@ impl Database {
             })
         })?;
 
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
     }
 
     /// Lists drafts filtered optionally by status (or all when `status_filter` is `None`).
-    pub fn list_drafts(&self, status_filter: Option<DraftStatus>, limit: usize) -> Result<Vec<NicheDraft>> {
+    pub fn list_drafts(
+        &self,
+        status_filter: Option<DraftStatus>,
+        limit: usize,
+    ) -> Result<Vec<NicheDraft>> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         let sql = if status_filter.is_some() {
             "SELECT d.id, d.canonical_item_id, d.niche_id, COALESCE(n.name, d.niche_id),
@@ -333,7 +461,8 @@ impl Database {
             })
         })?;
 
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
     }
 }
 
@@ -346,9 +475,10 @@ mod tests {
         let db = Database::open_in_memory().expect("open memory db");
         let metrics = db.overview_metrics().expect("metrics");
         assert_eq!(metrics.active_niches, 1);
-        assert_eq!(metrics.active_sources, 1);
+        assert!(metrics.active_sources >= 6);
         let niches = db.list_niches().expect("niches");
         assert_eq!(niches[0].slug, "open-source-local-ai");
+        assert_eq!(niches[0].target_country, "BD");
     }
 
     #[test]
@@ -358,16 +488,64 @@ mod tests {
         niche.description = Some("Updated description".into());
         niche.topic_keywords.push("rust".into());
         db.save_niche(&niche).unwrap();
-        assert_eq!(db.list_niches().unwrap()[0].description.as_deref(), Some("Updated description"));
+        assert_eq!(
+            db.list_niches().unwrap()[0].description.as_deref(),
+            Some("Updated description")
+        );
 
         let source = IngestionSource {
-            id: 0, niche_id: Some(niche.id), source_type: "rss_feed".into(),
-            name: "Example feed".into(), feed_url: Some("https://example.com/feed.xml".into()),
-            poll_interval_minutes: 30, is_active: true, last_polled_at: None, last_error: None,
+            id: 0,
+            niche_id: Some(niche.id.clone()),
+            source_type: "rss_feed".into(),
+            name: "Example feed".into(),
+            feed_url: Some("https://example.com/feed.xml".into()),
+            poll_interval_minutes: 30,
+            is_active: true,
+            last_polled_at: None,
+            last_error: None,
         };
         let source_id = db.save_source(&source).unwrap();
         assert!(db.list_sources().unwrap().iter().any(|s| s.id == source_id));
         assert!(db.delete_source(source_id).unwrap());
         assert!(!db.delete_source(source_id).unwrap());
+
+        let term = NicheSearchTerm {
+            id: 0,
+            niche_id: niche.id.clone(),
+            term: "GPUI updates".into(),
+            is_active: true,
+            poll_interval_minutes: 30,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let term_id = db.save_search_term(&term).unwrap();
+        let saved_term = db
+            .list_search_terms(&niche.id)
+            .unwrap()
+            .into_iter()
+            .find(|item| item.id == term_id)
+            .unwrap();
+        assert_eq!(saved_term.term, "GPUI updates");
+        assert!(db.set_search_term_active(term_id, false).unwrap());
+        let paused_term = db
+            .list_search_terms(&niche.id)
+            .unwrap()
+            .into_iter()
+            .find(|item| item.id == term_id)
+            .unwrap();
+        assert!(!paused_term.is_active);
+        assert!(db.delete_search_term(term_id).unwrap());
+        assert!(!db.delete_search_term(term_id).unwrap());
+
+        let invalid = NicheSearchTerm {
+            id: 0,
+            niche_id: niche.id.clone(),
+            term: "   ".into(),
+            is_active: true,
+            poll_interval_minutes: 30,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        assert!(db.save_search_term(&invalid).is_err());
     }
 }

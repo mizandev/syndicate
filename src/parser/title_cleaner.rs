@@ -50,7 +50,10 @@ pub fn clean_raw_title(title: &str) -> String {
     let tag_re = Regex::new(r"<[^>]+>").unwrap();
     let ws_re = Regex::new(r"\s+").unwrap();
     let stripped = tag_re.replace_all(&decoded, "");
-    let normalized = stripped.replace(['\u{00A0}', '\u{200B}', '\u{200E}', '\u{200F}', '\u{FEFF}'], " ");
+    let normalized = stripped.replace(
+        ['\u{00A0}', '\u{200B}', '\u{200E}', '\u{200F}', '\u{FEFF}'],
+        " ",
+    );
     ws_re.replace_all(&normalized, " ").trim().to_string()
 }
 
@@ -104,7 +107,10 @@ mod tests {
 
     #[test]
     fn splits_outlet_suffix_when_source_missing() {
-        let (clean, src) = clean_article_title("GPUI Kit 0.12 Released &amp; Benchmarked - Rust Weekly", None);
+        let (clean, src) = clean_article_title(
+            "GPUI Kit 0.12 Released &amp; Benchmarked - Rust Weekly",
+            None,
+        );
         assert_eq!(clean, "GPUI Kit 0.12 Released & Benchmarked");
         assert_eq!(src, "Rust Weekly");
     }

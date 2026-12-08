@@ -12,8 +12,14 @@ pub struct GoogleNewsModifiers {
     pub when: Option<String>,
     pub include_keywords: Vec<String>,
     pub exclude_keywords: Vec<String>,
+    pub must_include_keywords: Vec<String>,
+    pub sites: Vec<String>,
     pub exact_phrase: bool,
     pub in_title_only: bool,
+    pub all_in_title: bool,
+    pub in_url: Option<String>,
+    pub all_in_url: Option<String>,
+    pub all_in_text: Option<String>,
     pub after_date: Option<String>,
     pub before_date: Option<String>,
 }
@@ -60,13 +66,22 @@ pub fn resolve_locale(
     (lang, ctry, ed)
 }
 
-/// Encodes query string for Google News search URL (`+` for spaces while keeping `:`).
+/// Encodes query text for Google News (`+` for spaces, preserving search operators).
 pub fn encode_google_news_query(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for byte in raw.bytes() {
         match byte {
             b' ' => out.push('+'),
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b':' => {
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'~'
+            | b':'
+            | b'('
+            | b')' => {
                 out.push(byte as char);
             }
             _ => {
@@ -88,45 +103,121 @@ pub fn build_google_news_url(options: &GoogleNewsOptions) -> GoogleNewsBuiltUrl 
 
     let mut parts: Vec<String> = Vec::new();
     let base_q = options.query.trim();
+    let mut base_terms = Vec::new();
     if !base_q.is_empty() {
-        let formatted = if options.modifiers.exact_phrase && !base_q.starts_with('"') {
+        let mut base = if options.modifiers.exact_phrase && !base_q.starts_with('"') {
             format!("\"{base_q}\"")
-        } else if options.modifiers.in_title_only {
-            format!("intitle:{base_q}")
         } else {
             base_q.to_string()
         };
-        parts.push(formatted);
+        if options.modifiers.all_in_title {
+            base = format!("allintitle:{base}");
+        } else if options.modifiers.in_title_only {
+            base = format!("intitle:{base}");
+        }
+        base_terms.push(base);
     }
-
     for kw in &options.modifiers.include_keywords {
-        let trimmed = kw.trim();
-        if !trimmed.is_empty() {
-            parts.push(trimmed.to_string());
+        let term = kw.trim();
+        if !term.is_empty() {
+            base_terms.push(if term.contains(' ') && !term.starts_with('"') {
+                format!("\"{term}\"")
+            } else {
+                term.to_string()
+            });
+        }
+    }
+    if base_terms.len() > 1 {
+        parts.push(format!("(({}))", base_terms.join(" OR ")));
+    } else if let Some(term) = base_terms.first() {
+        parts.push(term.clone());
+    }
+    for kw in &options.modifiers.must_include_keywords {
+        let term = kw.trim().trim_start_matches('+').trim();
+        if !term.is_empty() {
+            parts.push(if term.contains(' ') && !term.starts_with('"') {
+                format!("+\"{term}\"")
+            } else {
+                format!("+{term}")
+            });
         }
     }
     for kw in &options.modifiers.exclude_keywords {
         let trimmed = kw.trim().trim_start_matches('-');
         if !trimmed.is_empty() {
-            parts.push(format!("-{trimmed}"));
+            parts.push(if trimmed.contains(' ') && !trimmed.starts_with('"') {
+                format!("-\"{trimmed}\"")
+            } else {
+                format!("-{trimmed}")
+            });
         }
     }
-    if let Some(site) = options.modifiers.site.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let mut sites = options.modifiers.sites.clone();
+    if let Some(site) = options.modifiers.site.as_deref() {
+        sites.push(site.to_string());
+    }
+    sites = sites
+        .into_iter()
+        .map(|s| s.trim().trim_start_matches("site:").to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    sites.sort();
+    sites.dedup();
+    if sites.len() > 1 {
+        parts.push(format!(
+            "({})",
+            sites
+                .iter()
+                .map(|s| format!("site:{s}"))
+                .collect::<Vec<_>>()
+                .join(" OR ")
+        ));
+    } else if let Some(site) = sites.first() {
         parts.push(format!("site:{site}"));
     }
     for ex_site in &options.modifiers.exclude_sites {
-        let trimmed = ex_site.trim();
+        let trimmed = ex_site
+            .trim()
+            .trim_start_matches("-site:")
+            .trim_start_matches("site:");
         if !trimmed.is_empty() {
             parts.push(format!("-site:{trimmed}"));
         }
     }
-    if let Some(after) = options.modifiers.after_date.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    for (operator, value) in [
+        ("inurl", options.modifiers.in_url.as_deref()),
+        ("allinurl", options.modifiers.all_in_url.as_deref()),
+        ("allintext", options.modifiers.all_in_text.as_deref()),
+    ] {
+        if let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) {
+            parts.push(format!("{operator}:{value}"));
+        }
+    }
+    if let Some(after) = options
+        .modifiers
+        .after_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(format!("after:{after}"));
     }
-    if let Some(before) = options.modifiers.before_date.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(before) = options
+        .modifiers
+        .before_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(format!("before:{before}"));
     }
-    if let Some(when) = options.modifiers.when.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(when) = options
+        .modifiers
+        .when
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(format!("when:{when}"));
     }
 
@@ -153,7 +244,39 @@ mod tests {
     #[test]
     fn resolves_bd_english_fallback() {
         let (hl, gl, ceid) = resolve_locale(Some("en"), Some("BD"), None);
-        assert_eq!((hl.as_str(), gl.as_str(), ceid.as_str()), ("bn", "BD", "BD:bn"));
+        assert_eq!(
+            (hl.as_str(), gl.as_str(), ceid.as_str()),
+            ("bn", "BD", "BD:bn")
+        );
+    }
+
+    #[test]
+    fn supports_echosphere_query_operators() {
+        let built = build_google_news_url(&GoogleNewsOptions {
+            query: "local AI".into(),
+            language: Some("en".into()),
+            country: Some("US".into()),
+            edition: None,
+            modifiers: GoogleNewsModifiers {
+                include_keywords: vec!["open source".into(), "Rust".into()],
+                must_include_keywords: vec!["release".into()],
+                exclude_keywords: vec!["crypto scams".into()],
+                sites: vec!["example.com".into(), "news.example.org".into()],
+                all_in_title: true,
+                in_url: Some("github".into()),
+                ..Default::default()
+            },
+        });
+        assert!(built.query_string.contains("allintitle:local AI"));
+        assert!(built.query_string.contains("OR \"open source\""));
+        assert!(built.query_string.contains("+release"));
+        assert!(built.query_string.contains("-\"crypto scams\""));
+        assert!(
+            built
+                .query_string
+                .contains("site:example.com OR site:news.example.org")
+        );
+        assert!(built.query_string.contains("inurl:github"));
     }
 
     #[test]
@@ -169,7 +292,11 @@ mod tests {
                 ..Default::default()
             },
         });
-        assert!(built.url.starts_with("https://news.google.com/rss/search?q=rust+gui+-crypto+when:7d"));
+        assert!(
+            built
+                .url
+                .starts_with("https://news.google.com/rss/search?q=rust+gui+-crypto+when:7d")
+        );
         assert!(built.url.contains("ceid=US:en"));
     }
 }

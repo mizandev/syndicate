@@ -8,7 +8,7 @@ use directories::ProjectDirs;
 
 use crate::db::Database;
 use crate::domain::{
-    DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft, OverviewMetrics,
+    DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft, NicheSearchTerm, OverviewMetrics,
 };
 
 /// Active navigation workstation in Syndicate's sidebar.
@@ -41,7 +41,9 @@ impl Route {
             Self::ReviewGate => "Approve, edit, and publish curated drafts to Facebook Pages",
             Self::BrandStudio => "Customize 3-grid visual cards and per-niche post formats",
             Self::AiProviders => "Manage local Ollama and free-tier Groq / Gemini / CF key pools",
-            Self::FacebookSettings => "Manage Facebook Page tokens, Graph API version, and scheduler",
+            Self::FacebookSettings => {
+                "Manage Facebook Page tokens, Graph API version, and scheduler"
+            }
         }
     }
 }
@@ -70,11 +72,21 @@ impl SyndicateCore {
         })
     }
 
+    fn niches_search_terms(&self) -> Vec<NicheSearchTerm> {
+        self.db
+            .list_niches()
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|niche| self.db.list_search_terms(&niche.id).unwrap_or_default())
+            .collect()
+    }
+
     pub fn snapshot(&self) -> AppSnapshot {
         AppSnapshot {
             metrics: self.db.overview_metrics().unwrap_or_default(),
             niches: self.db.list_niches().unwrap_or_default(),
             sources: self.db.list_sources().unwrap_or_default(),
+            search_terms: self.niches_search_terms(),
             drafts: self
                 .db
                 .list_drafts(Some(DraftStatus::Drafted), 50)
@@ -89,6 +101,7 @@ pub struct AppSnapshot {
     pub metrics: OverviewMetrics,
     pub niches: Vec<Niche>,
     pub sources: Vec<IngestionSource>,
+    pub search_terms: Vec<NicheSearchTerm>,
     pub drafts: Vec<NicheDraft>,
     pub pages: Vec<FacebookPage>,
 }

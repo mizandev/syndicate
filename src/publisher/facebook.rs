@@ -138,7 +138,12 @@ pub async fn post_text_only(
     message: &str,
 ) -> Result<String> {
     let url = format!("https://graph.facebook.com/{graph_version}/{page_id}/feed");
-    post_form_with_retry(client, &url, &[("message", message), ("access_token", page_token)]).await
+    post_form_with_retry(
+        client,
+        &url,
+        &[("message", message), ("access_token", page_token)],
+    )
+    .await
 }
 
 /// Posts a link preview update to `/{page_id}/feed`.
@@ -173,7 +178,8 @@ pub async fn post_with_image(
     image_path: &Path,
 ) -> Result<String> {
     let url = format!("https://graph.facebook.com/{graph_version}/{page_id}/photos");
-    let json = upload_photo_bytes(client, &url, page_token, Some(message), true, image_path).await?;
+    let json =
+        upload_photo_bytes(client, &url, page_token, Some(message), true, image_path).await?;
     Ok(json["id"].as_str().unwrap_or_default().to_string())
 }
 
@@ -302,8 +308,9 @@ async fn post_form_with_retry(
                     return Ok(body["id"].as_str().unwrap_or_default().to_string());
                 }
                 let graph_code = body["error"]["code"].as_i64().unwrap_or_default();
-                let retryable =
-                    status.as_u16() == 429 || status.is_server_error() || RETRYABLE_GRAPH_CODES.contains(&graph_code);
+                let retryable = status.as_u16() == 429
+                    || status.is_server_error()
+                    || RETRYABLE_GRAPH_CODES.contains(&graph_code);
                 if retryable && attempt < 2 {
                     tokio::time::sleep(Duration::from_secs(2 * (attempt + 1))).await;
                     continue;
@@ -311,7 +318,10 @@ async fn post_form_with_retry(
                 bail!("Facebook Graph API error (HTTP {status}, code {graph_code}): {body}");
             }
             Err(err) if attempt < 2 => {
-                tracing::warn!("transient Facebook HTTP error (attempt {}): {err}", attempt + 1);
+                tracing::warn!(
+                    "transient Facebook HTTP error (attempt {}): {err}",
+                    attempt + 1
+                );
                 tokio::time::sleep(Duration::from_secs(2 * (attempt + 1))).await;
             }
             Err(err) => return Err(err).context("Facebook Graph API request failed"),

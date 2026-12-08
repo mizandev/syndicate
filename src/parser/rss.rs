@@ -18,12 +18,19 @@ pub struct ParsedFeedItem {
 }
 
 /// Filters invalid Google News placeholder items (`news:unfepa`, "Feed is not available").
-pub fn is_google_placeholder_item(title: Option<&str>, link: Option<&str>, guid: Option<&str>) -> bool {
+pub fn is_google_placeholder_item(
+    title: Option<&str>,
+    link: Option<&str>,
+    guid: Option<&str>,
+) -> bool {
     if guid.is_some_and(|g| g == "news:unfepa" || g.contains("unfepa")) {
         return true;
     }
     if let Some(l) = link {
-        if l.contains("fr_unfepa") || l == "https://news.google.com/" || l == "http://news.google.com/" {
+        if l.contains("fr_unfepa")
+            || l == "https://news.google.com/"
+            || l == "http://news.google.com/"
+        {
             return true;
         }
         if (l.starts_with("https://news.google.com/?") || l.starts_with("http://news.google.com/?"))
@@ -88,7 +95,10 @@ pub fn parse_feed_items(xml: &str) -> Vec<ParsedFeedItem> {
                 }
             }
             Ok(Event::Empty(ref e)) => {
-                if in_item && String::from_utf8_lossy(e.name().as_ref()).eq_ignore_ascii_case("link") && link.is_empty() {
+                if in_item
+                    && String::from_utf8_lossy(e.name().as_ref()).eq_ignore_ascii_case("link")
+                    && link.is_empty()
+                {
                     for attr in e.attributes().flatten() {
                         if attr.key.as_ref() == b"href" {
                             link = String::from_utf8_lossy(&attr.value).into_owned();
@@ -98,29 +108,54 @@ pub fn parse_feed_items(xml: &str) -> Vec<ParsedFeedItem> {
             }
             Ok(Event::Text(e)) if in_item => {
                 if let Ok(text) = e.unescape() {
-                    append_field(&current_tag, text.as_ref(), &mut title, &mut link, &mut guid, &mut pub_date, &mut source, &mut summary);
+                    append_field(
+                        &current_tag,
+                        text.as_ref(),
+                        &mut title,
+                        &mut link,
+                        &mut guid,
+                        &mut pub_date,
+                        &mut source,
+                        &mut summary,
+                    );
                 }
             }
             Ok(Event::CData(e)) if in_item => {
                 let text = String::from_utf8_lossy(e.as_ref());
-                append_field(&current_tag, &text, &mut title, &mut link, &mut guid, &mut pub_date, &mut source, &mut summary);
+                append_field(
+                    &current_tag,
+                    &text,
+                    &mut title,
+                    &mut link,
+                    &mut guid,
+                    &mut pub_date,
+                    &mut source,
+                    &mut summary,
+                );
             }
             Ok(Event::End(ref e)) => {
                 let name = String::from_utf8_lossy(e.name().as_ref()).to_lowercase();
                 if name == "item" || name == "entry" {
                     in_item = false;
                     if !link.trim().is_empty()
-                        && !is_google_placeholder_item(Some(&title), Some(&link), (!guid.is_empty()).then_some(guid.as_str()))
+                        && !is_google_placeholder_item(
+                            Some(&title),
+                            Some(&link),
+                            (!guid.is_empty()).then_some(guid.as_str()),
+                        )
                     {
-                        let (title_clean, source_name) =
-                            clean_article_title(&title, (!source.is_empty()).then_some(source.as_str()));
+                        let (title_clean, source_name) = clean_article_title(
+                            &title,
+                            (!source.is_empty()).then_some(source.as_str()),
+                        );
                         items.push(ParsedFeedItem {
                             title_raw: title.trim().to_string(),
                             title_clean,
                             source_name,
                             link: link.trim().to_string(),
                             guid: (!guid.is_empty()).then(|| guid.trim().to_string()),
-                            published_at: (!pub_date.is_empty()).then(|| pub_date.trim().to_string()),
+                            published_at: (!pub_date.is_empty())
+                                .then(|| pub_date.trim().to_string()),
                             summary: (!summary.is_empty()).then(|| summary.trim().to_string()),
                         });
                     }

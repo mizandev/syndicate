@@ -1,13 +1,14 @@
 //! Reusable UI panels and views for Syndicate's six workstations.
 
+use gpui_kit::base::{Selectable, StyledExt};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
+    h_flex,
     input::{Input, InputState},
     label::Label,
-    h_flex, v_flex,
+    v_flex,
 };
-use gpui_kit::base::{Selectable, StyledExt};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -16,7 +17,13 @@ use crate::domain::{DraftStatus, NicheDraft};
 use crate::ingestion::{GoogleNewsModifiers, GoogleNewsOptions, build_google_news_url};
 
 /// Shared metric tile used across Overview and sub-dashboards.
-pub fn stat_card(id: &'static str, title: &'static str, value: String, hint: &'static str, cx: &App) -> impl IntoElement {
+pub fn stat_card(
+    id: &'static str,
+    title: &'static str,
+    value: String,
+    hint: &'static str,
+    cx: &App,
+) -> impl IntoElement {
     v_flex()
         .id(id)
         .flex_1()
@@ -132,21 +139,32 @@ pub fn render_overview(snapshot: &AppSnapshot, cx: &App) -> impl IntoElement {
 pub fn render_niches_and_feeds(
     snapshot: &AppSnapshot,
     query_input: &Entity<InputState>,
+    on_add_search_term: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    on_toggle_search_term: impl Fn(i64, bool, &mut Window, &mut App) + Clone + 'static,
+    on_delete_search_term: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> impl IntoElement {
     let preview_query = query_input.read(cx).value().to_string();
+    let preview_niche = snapshot.niches.first();
     let built_url = if preview_query.trim().is_empty() {
-        "Type a niche topic above to preview a declarative Google News RSS URL...".to_string()
+        "Type a search term above to preview its Google News RSS URL...".to_string()
     } else {
         build_google_news_url(&GoogleNewsOptions {
             query: preview_query,
-            language: Some("en-US".to_string()),
-            country: Some("US".to_string()),
-            edition: Some("US:en".to_string()),
-            modifiers: GoogleNewsModifiers {
-                when: Some("2d".to_string()),
-                ..Default::default()
-            },
+            language: Some(
+                preview_niche
+                    .map(|n| n.target_language.as_str())
+                    .unwrap_or("en")
+                    .to_string(),
+            ),
+            country: Some(
+                preview_niche
+                    .map(|n| n.target_country.as_str())
+                    .unwrap_or("BD")
+                    .to_string(),
+            ),
+            edition: None,
+            modifiers: GoogleNewsModifiers::default(),
         })
         .url
     };
@@ -156,6 +174,10 @@ pub fn render_niches_and_feeds(
         .child(
             section_panel("Declarative Google News Query Preview", cx)
                 .child(Input::new(query_input))
+                .child(Button::new("add-google-news-search-term")
+                    .primary()
+                    .label("Add as Google News Search Term")
+                    .on_click({ let callback = on_add_search_term.clone(); move |_, window, cx| callback(window, cx) }))
                 .child(
                     div()
                         .p_2()
@@ -165,6 +187,37 @@ pub fn render_niches_and_feeds(
                         .text_color(cx.theme().muted_foreground)
                         .child(built_url),
                 ),
+        )
+        .child(
+            section_panel("Niche Google News Search Terms", cx)
+                .child(Label::new("Each active term is its own Google News RSS stream. Locale is inherited from its niche; direct RSS/Atom feeds remain optional."))
+                .children(snapshot.search_terms.iter().map(|term| {
+                    let niche = snapshot.niches.iter().find(|n| n.id == term.niche_id);
+                    let niche_name = niche.map(|n| n.name.as_str()).unwrap_or("Unknown niche");
+                    let generated_url = niche.map(|n| crate::ingestion::build_niche_search_url(n, term)).unwrap_or_default();
+                    let term_id = term.id;
+                    let is_active = term.is_active;
+                    let toggle = on_toggle_search_term.clone();
+                    let remove = on_delete_search_term.clone();
+                    h_flex()
+                        .gap_2()
+                        .p_2()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(v_flex().flex_1().gap_1()
+                            .child(div().font_semibold().child(term.term.clone()))
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!("{} • {} • every {}m", niche_name, if is_active { "Active" } else { "Paused" }, term.poll_interval_minutes)))
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(generated_url)))
+                        .child(v_flex().gap_1()
+                            .child(Button::new(("toggle-search-term", term_id as usize)).small()
+                                .label(if is_active { "Pause" } else { "Resume" })
+                                .on_click(move |_, window, cx| toggle(term_id, !is_active, window, cx)))
+                            .child(Button::new(("delete-search-term", term_id as usize)).small()
+                                .label("Remove")
+                                .on_click(move |_, window, cx| remove(term_id, window, cx))))
+                }))
+                .when(snapshot.search_terms.is_empty(), |this| this.child(Label::new("No search terms configured yet. Existing niche keywords are migrated into this list automatically."))),
         )
         .child(
             section_panel("Configured Ingestion Sources", cx).children(
@@ -309,10 +362,18 @@ pub fn render_review_gate(
 
 pub fn render_brand_studio(cx: &App) -> impl IntoElement {
     section_panel("3-Grid Social Card Studio (Local Headless Edge/Chrome)", cx)
-        .child(Label::new("• Grid 1: Lead/Source/AI image + dark gradient scrim + bold headline"))
-        .child(Label::new("• Grid 2: Brand logo + niche mark + publication date bar"))
-        .child(Label::new("• Grid 3: Source attribution & Syndicate badge bar"))
-        .child(Label::new("• Supported ratios: 1:1 (1080×1080), 4:5 (1080×1350), 16:9 (1280×720)"))
+        .child(Label::new(
+            "• Grid 1: Lead/Source/AI image + dark gradient scrim + bold headline",
+        ))
+        .child(Label::new(
+            "• Grid 2: Brand logo + niche mark + publication date bar",
+        ))
+        .child(Label::new(
+            "• Grid 3: Source attribution & Syndicate badge bar",
+        ))
+        .child(Label::new(
+            "• Supported ratios: 1:1 (1080×1080), 4:5 (1080×1350), 16:9 (1280×720)",
+        ))
 }
 
 pub fn render_ai_providers(snapshot: &AppSnapshot, cx: &App) -> impl IntoElement {
@@ -321,13 +382,25 @@ pub fn render_ai_providers(snapshot: &AppSnapshot, cx: &App) -> impl IntoElement
             "Configured active keys in encrypted vault: {}",
             snapshot.metrics.active_ai_keys
         )))
-        .child(Label::new("• Local Ollama: http://localhost:11434/v1 ($0, offline-capable)"))
-        .child(Label::new("• Groq Free Tier: OpenAI-compatible rotation with HTTP 429 cooldown tracking"))
-        .child(Label::new("• Google Gemini Free Tier: OpenAI-compatible v1beta endpoint"))
-        .child(Label::new("• Cloudflare Workers AI Free Tier: Account-scoped OpenAI endpoint"))
+        .child(Label::new(
+            "• Local Ollama: http://localhost:11434/v1 ($0, offline-capable)",
+        ))
+        .child(Label::new(
+            "• Groq Free Tier: OpenAI-compatible rotation with HTTP 429 cooldown tracking",
+        ))
+        .child(Label::new(
+            "• Google Gemini Free Tier: OpenAI-compatible v1beta endpoint",
+        ))
+        .child(Label::new(
+            "• Cloudflare Workers AI Free Tier: Account-scoped OpenAI endpoint",
+        ))
 }
 
-pub fn render_facebook_settings(snapshot: &AppSnapshot, db_path: String, cx: &App) -> impl IntoElement {
+pub fn render_facebook_settings(
+    snapshot: &AppSnapshot,
+    db_path: String,
+    cx: &App,
+) -> impl IntoElement {
     v_flex()
         .gap_4()
         .child(

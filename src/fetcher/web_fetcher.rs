@@ -26,7 +26,11 @@ pub fn is_waf_challenge(html: &str) -> bool {
     if trimmed.is_empty() {
         return true;
     }
-    let sample_end = trimmed.char_indices().nth(4096).map(|(i, _)| i).unwrap_or(trimmed.len());
+    let sample_end = trimmed
+        .char_indices()
+        .nth(4096)
+        .map(|(i, _)| i)
+        .unwrap_or(trimmed.len());
     let lower = trimmed[..sample_end].to_lowercase();
 
     if trimmed.len() < 150
@@ -87,7 +91,10 @@ pub async fn fetch_with_local_fallback(
         .get(url)
         .timeout(Duration::from_secs(12))
         .header("User-Agent", ua)
-        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        .header(
+            "Accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
         .header("Accept-Language", "en-US,en;q=0.9")
         .header("Referer", "https://news.google.com/")
         .send()

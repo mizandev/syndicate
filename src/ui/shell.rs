@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{AppSnapshot, Route, SyndicateCore};
-use crate::domain::DraftStatus;
+use crate::domain::{DraftStatus, NicheSearchTerm};
 use crate::ui::views;
 
 pub struct SyndicateShell {
@@ -93,7 +93,12 @@ impl Render for SyndicateShell {
             self.nav_item("Review Gate", IconName::Inbox, Route::ReviewGate, cx),
             self.nav_item("Brand Studio", IconName::Palette, Route::BrandStudio, cx),
             self.nav_item("AI Providers", IconName::Bot, Route::AiProviders, cx),
-            self.nav_item("Facebook & Settings", IconName::Settings, Route::FacebookSettings, cx),
+            self.nav_item(
+                "Facebook & Settings",
+                IconName::Settings,
+                Route::FacebookSettings,
+                cx,
+            ),
         ]);
 
         let db_display = self
@@ -239,8 +244,66 @@ impl Render for SyndicateShell {
                             .child(match self.route {
                                 Route::Overview => views::render_overview(&self.snapshot, cx).into_any_element(),
                                 Route::NichesAndFeeds => {
-                                    views::render_niches_and_feeds(&self.snapshot, &self.query_input, cx)
-                                        .into_any_element()
+                                    let add_term_entity = cx.entity().downgrade();
+                                    let toggle_term_entity = cx.entity().downgrade();
+                                    let delete_term_entity = cx.entity().downgrade();
+                                    views::render_niches_and_feeds(
+                                        &self.snapshot,
+                                        &self.query_input,
+                                        move |_, cx| {
+                                            if let Some(view) = add_term_entity.upgrade() {
+                                                view.update(cx, |this, cx| {
+                                                    let term = this.query_input.read(cx).value().to_string().trim().to_string();
+                                                    if term.is_empty() {
+                                                        this.status_note = Some("Enter a search term first.".into());
+                                                    } else if let Some(niche) = this.snapshot.niches.first() {
+                                                        let record = NicheSearchTerm {
+                                                            id: 0,
+                                                            niche_id: niche.id.clone(),
+                                                            term,
+                                                            is_active: true,
+                                                            poll_interval_minutes: 30,
+                                                            created_at: String::new(),
+                                                            updated_at: String::new(),
+                                                        };
+                                                        match this.core.db.save_search_term(&record) {
+                                                            Ok(_) => this.status_note = Some("Google News search term saved.".into()),
+                                                            Err(error) => this.status_note = Some(format!("Could not save search term: {error}").into()),
+                                                        }
+                                                        this.refresh_snapshot(cx);
+                                                    } else {
+                                                        this.status_note = Some("Create a niche before adding search terms.".into());
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            }
+                                        },
+                                        move |term_id, active, _, cx| {
+                                            if let Some(view) = toggle_term_entity.upgrade() {
+                                                view.update(cx, |this, cx| {
+                                                    match this.core.db.set_search_term_active(term_id, active) {
+                                                        Ok(true) => this.status_note = Some(if active { "Search term resumed." } else { "Search term paused." }.into()),
+                                                        Ok(false) => this.status_note = Some("Search term was not found.".into()),
+                                                        Err(error) => this.status_note = Some(format!("Could not update search term: {error}").into()),
+                                                    }
+                                                    this.refresh_snapshot(cx);
+                                                });
+                                            }
+                                        },
+                                        move |term_id, _, cx| {
+                                            if let Some(view) = delete_term_entity.upgrade() {
+                                                view.update(cx, |this, cx| {
+                                                    match this.core.db.delete_search_term(term_id) {
+                                                        Ok(true) => this.status_note = Some("Search term removed.".into()),
+                                                        Ok(false) => this.status_note = Some("Search term was not found.".into()),
+                                                        Err(error) => this.status_note = Some(format!("Could not remove search term: {error}").into()),
+                                                    }
+                                                    this.refresh_snapshot(cx);
+                                                });
+                                            }
+                                        },
+                                        cx,
+                                    ).into_any_element()
                                 }
                                 Route::ReviewGate => views::render_review_gate(
                                     &self.snapshot,

@@ -26,7 +26,10 @@ pub async fn resolve_google_news_url(client: &Client, google_url: &str) -> Strin
         .get(google_url)
         .timeout(Duration::from_secs(7))
         .header("User-Agent", DEFAULT_UA)
-        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        .header(
+            "Accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
         .send()
         .await
     else {
@@ -45,7 +48,9 @@ pub async fn resolve_google_news_url(client: &Client, google_url: &str) -> Strin
         return google_url.to_string();
     };
     let raw_data_p = caps.get(2).map(|m| m.as_str()).unwrap_or_default();
-    let json_str = raw_data_p.replace("&quot;", "\"").replace("%.@.", "[\"garturlreq\",");
+    let json_str = raw_data_p
+        .replace("&quot;", "\"")
+        .replace("%.@.", "[\"garturlreq\",");
 
     let Ok(serde_json::Value::Array(arr)) = serde_json::from_str(&json_str) else {
         return google_url.to_string();
@@ -86,7 +91,11 @@ pub async fn resolve_google_news_url(client: &Client, google_url: &str) -> Strin
     let Ok(serde_json::Value::Array(parsed)) = serde_json::from_str(&rpc_text[idx..].trim()) else {
         return google_url.to_string();
     };
-    let Some(inner_str) = parsed.first().and_then(|v| v.get(2)).and_then(|v| v.as_str()) else {
+    let Some(inner_str) = parsed
+        .first()
+        .and_then(|v| v.get(2))
+        .and_then(|v| v.as_str())
+    else {
         return google_url.to_string();
     };
     if let Ok(serde_json::Value::Array(inner)) = serde_json::from_str(inner_str)

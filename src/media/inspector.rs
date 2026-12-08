@@ -77,8 +77,10 @@ pub fn parse_image_dimensions(bytes: &[u8]) -> Option<ImageDimensions> {
                 });
             }
         } else if chunk == b"VP8X" {
-            let width = 1 + ((bytes[24] as u32) | ((bytes[25] as u32) << 8) | ((bytes[26] as u32) << 16));
-            let height = 1 + ((bytes[27] as u32) | ((bytes[28] as u32) << 8) | ((bytes[29] as u32) << 16));
+            let width =
+                1 + ((bytes[24] as u32) | ((bytes[25] as u32) << 8) | ((bytes[26] as u32) << 16));
+            let height =
+                1 + ((bytes[27] as u32) | ((bytes[28] as u32) << 8) | ((bytes[29] as u32) << 16));
             if width > 0 && height > 0 {
                 return Some(ImageDimensions {
                     width,
@@ -157,7 +159,9 @@ mod tests {
 
     #[test]
     fn parses_png_header_dimensions() {
-        let mut png = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+        let mut png = vec![
+            0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', 0, 0, 0, 13, b'I', b'H', b'D', b'R',
+        ];
         png.extend_from_slice(&1200u32.to_be_bytes());
         png.extend_from_slice(&630u32.to_be_bytes());
         let dims = parse_image_dimensions(&png).expect("png dims");

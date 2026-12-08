@@ -56,3 +56,10 @@ dependency and does not require Python, Node.js, or a browser. A browser remains
 an optional fetch fallback for JavaScript-rendered or WAF-protected pages.
 
 Run extraction unit tests with `cargo test extraction::`.
+
+
+## Niche search configuration
+
+Google News RSS is the default discovery provider for every niche. Search terms are stored as independent records in `niche_search_terms` and inherit the niche's target language and country. Syndicate generates the Google News RSS URL automatically; users do not need to paste a feed URL. Direct RSS/Atom URLs remain optional additional sources.
+
+The `0002_niche_search_terms.sql` migration converts existing niche keywords and niche-scoped legacy Google News sources into search-term records. The desktop Niche & Feeds view previews generated URLs and currently supports adding terms to the first configured niche. Full niche selection and edit/pause/delete controls remain on the implementation roadmap.

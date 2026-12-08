@@ -45,7 +45,10 @@ impl AccountPool {
     }
 
     /// Selects active accounts ordered by least `usage_count`, skipping active 429 cooldowns.
-    pub fn select_ready_accounts<'a>(&self, accounts: &'a [ProviderAccount]) -> Vec<&'a ProviderAccount> {
+    pub fn select_ready_accounts<'a>(
+        &self,
+        accounts: &'a [ProviderAccount],
+    ) -> Vec<&'a ProviderAccount> {
         let mut ready: Vec<&ProviderAccount> = accounts
             .iter()
             .filter(|acc| self.is_cooled_down(acc.provider, &acc.label))

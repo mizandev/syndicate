@@ -35,7 +35,12 @@ pub struct ChatResponse {
 
 /// Resolves the OpenAI-compatible `/chat/completions` URL for zero-cost providers.
 pub fn provider_chat_endpoint(account: &ProviderAccount) -> String {
-    if let Some(custom) = account.base_url_override.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(custom) = account
+        .base_url_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         return format!("{}/chat/completions", custom.trim_end_matches('/'));
     }
 

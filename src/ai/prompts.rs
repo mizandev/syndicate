@@ -45,7 +45,9 @@ pub fn build_niche_rewrite_system_prompt(niche: &Niche, is_thin_source: bool) ->
 
 /// Encapsulates untrusted scraped content inside XML tags to resist prompt injection.
 pub fn build_user_prompt(title: &str, text: &str, source_name: &str, url: Option<&str>) -> String {
-    let url_line = url.map(|u| format!("\nOriginal URL: {u}")).unwrap_or_default();
+    let url_line = url
+        .map(|u| format!("\nOriginal URL: {u}"))
+        .unwrap_or_default();
     let truncated: String = text.chars().take(10_000).collect();
 
     format!(

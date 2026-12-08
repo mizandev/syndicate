@@ -119,6 +119,8 @@ pub struct Niche {
     pub description: Option<String>,
     pub topic_keywords: Vec<String>,
     pub target_language: String,
+    /// ISO 3166-1 alpha-2 country used for Google News edition routing.
+    pub target_country: String,
     pub tone_style: String,
     pub default_hashtags: Vec<String>,
     pub max_hashtags: usize,
@@ -224,4 +226,16 @@ pub struct OverviewMetrics {
     pub drafts_published: usize,
     pub connected_pages: usize,
     pub active_ai_keys: usize,
+}
+
+/// A first-class Google News search stream owned by a niche.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NicheSearchTerm {
+    pub id: i64,
+    pub niche_id: String,
+    pub term: String,
+    pub is_active: bool,
+    pub poll_interval_minutes: i64,
+    pub created_at: String,
+    pub updated_at: String,
 }

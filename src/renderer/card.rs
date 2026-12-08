@@ -71,7 +71,9 @@ pub fn build_brand_card_html(req: &CardRenderRequest<'_>) -> String {
         .as_deref()
         .map(Path::new)
         .and_then(file_to_data_uri)
-        .map(|uri| format!(r#"<img src="{uri}" style="height:36px;width:auto;object-fit:contain;" />"#))
+        .map(|uri| {
+            format!(r#"<img src="{uri}" style="height:36px;width:auto;object-fit:contain;" />"#)
+        })
         .unwrap_or_default();
 
     let headline = html_escape(req.headline);
@@ -183,8 +185,9 @@ pub async fn render_card_png(
     output_png: &Path,
     browser_override: Option<&str>,
 ) -> Result<PathBuf> {
-    let browser = find_local_chromium(browser_override)
-        .context("No local Microsoft Edge or Google Chrome installation found for headless card rendering")?;
+    let browser = find_local_chromium(browser_override).context(
+        "No local Microsoft Edge or Google Chrome installation found for headless card rendering",
+    )?;
 
     if let Some(parent) = output_png.parent() {
         std::fs::create_dir_all(parent)?;
@@ -221,7 +224,10 @@ pub async fn render_card_png(
     let _ = std::fs::remove_file(&html_path);
 
     if !status.success() || !output_png.exists() {
-        bail!("headless browser failed to produce PNG at {}", output_png.display());
+        bail!(
+            "headless browser failed to produce PNG at {}",
+            output_png.display()
+        );
     }
 
     Ok(output_png.to_path_buf())
