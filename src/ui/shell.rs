@@ -2,7 +2,7 @@
 
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, Theme, ThemeMode,
-    button::{Button, ButtonVariants},
+    button::Button,
     input::{InputEvent, InputState},
     sidebar::{
         Sidebar, SidebarCollapsible, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu,

@@ -79,10 +79,12 @@ pub fn clean_article_title(title: &str, existing_source: Option<&str>) -> (Strin
     } else {
         for sep in [" - ", " — ", " – ", " | "] {
             if let Some((head, tail)) = clean.rsplit_once(sep) {
-                let tail_trim = tail.trim();
-                if !head.trim().is_empty() && !tail_trim.is_empty() && tail_trim.len() <= 48 {
-                    clean = head.trim().to_string();
-                    source = tail_trim.to_string();
+                // Own both pieces before mutating `clean`; `rsplit_once` borrows it.
+                let head_owned = head.trim().to_string();
+                let tail_owned = tail.trim().to_string();
+                if !head_owned.is_empty() && !tail_owned.is_empty() && tail_owned.len() <= 48 {
+                    clean = head_owned;
+                    source = tail_owned;
                     break;
                 }
             }
