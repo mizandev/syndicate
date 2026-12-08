@@ -1,0 +1,373 @@
+//! Local zero-cost SQLite storage layer powered by bundled `rusqlite`.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use anyhow::{Context, Result};
+use rusqlite::{Connection, params};
+
+use crate::domain::{
+    DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft, OverviewMetrics, PostMode,
+};
+
+const INIT_SQL: &str = include_str!("../../migrations/0001_init.sql");
+
+/// Thread-safe handle to Syndicate's local SQLite database.
+pub struct Database {
+    conn: Mutex<Connection>,
+    db_path: Option<PathBuf>,
+}
+
+impl Database {
+    /// Opens (or creates) the SQLite database at `path` and applies initial migrations.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path_ref = path.as_ref();
+        if let Some(parent) = path_ref.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create db dir: {}", parent.display()))?;
+        }
+        let conn = Connection::open(path_ref)
+            .with_context(|| format!("failed to open sqlite db: {}", path_ref.display()))?;
+        conn.execute_batch(INIT_SQL)
+            .context("failed to initialize sqlite schema")?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+            db_path: Some(path_ref.to_path_buf()),
+        })
+    }
+
+    /// Opens an isolated in-memory SQLite database (ideal for unit tests).
+    pub fn open_in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory().context("failed to open in-memory sqlite")?;
+        conn.execute_batch(INIT_SQL)
+            .context("failed to initialize in-memory sqlite schema")?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+            db_path: None,
+        })
+    }
+
+    pub fn db_path(&self) -> Option<&Path> {
+        self.db_path.as_deref()
+    }
+
+    /// Reads a setting string from `global_settings`.
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare("SELECT setting_value FROM global_settings WHERE setting_key = ?1")?;
+        let mut rows = stmt.query(params![key])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(row.get(0)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Updates or inserts a setting value in `global_settings`.
+    pub fn set_setting(&self, key: &str, value: &str, data_type: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "INSERT INTO global_settings (setting_key, setting_value, data_type, updated_at)
+             VALUES (?1, ?2, ?3, datetime('now'))
+             ON CONFLICT(setting_key) DO UPDATE SET
+                setting_value = excluded.setting_value,
+                data_type = excluded.data_type,
+                updated_at = datetime('now')",
+            params![key, value, data_type],
+        )?;
+        Ok(())
+    }
+
+    /// Aggregates overview KPI counts for the desktop dashboard.
+    pub fn overview_metrics(&self) -> Result<OverviewMetrics> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let count = |sql: &str| -> Result<usize> {
+            let val: i64 = conn.query_row(sql, [], |r| r.get(0))?;
+            Ok(val.max(0) as usize)
+        };
+
+        Ok(OverviewMetrics {
+            active_niches: count("SELECT COUNT(*) FROM niches WHERE is_active = 1")?,
+            active_sources: count("SELECT COUNT(*) FROM ingestion_sources WHERE is_active = 1")?,
+            canonical_items: count("SELECT COUNT(*) FROM canonical_items")?,
+            drafts_pending_review: count(
+                "SELECT COUNT(*) FROM niche_drafts WHERE status IN ('new', 'drafted')",
+            )?,
+            drafts_approved: count("SELECT COUNT(*) FROM niche_drafts WHERE status = 'approved'")?,
+            drafts_published: count("SELECT COUNT(*) FROM niche_drafts WHERE status = 'published'")?,
+            connected_pages: count("SELECT COUNT(*) FROM facebook_pages WHERE is_active = 1")?,
+            active_ai_keys: count(
+                "SELECT COUNT(*) FROM system_secrets WHERE is_active = 1 AND provider != 'facebook_app'",
+            )?,
+        })
+    }
+
+    /// Lists configured niches ordered by name.
+    pub fn list_niches(&self) -> Result<Vec<Niche>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, name, slug, description, topic_keywords, target_language, tone_style,
+                    default_hashtags, max_hashtags, source_attribution_label,
+                    first_comment_sources, is_active
+             FROM niches
+             ORDER BY name ASC",
+        )?;
+
+        let rows = stmt.query_map([], |row| {
+            let keywords_json: String = row.get(4)?;
+            let hashtags_json: String = row.get(7)?;
+            Ok(Niche {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                slug: row.get(2)?,
+                description: row.get(3)?,
+                topic_keywords: serde_json::from_str(&keywords_json).unwrap_or_default(),
+                target_language: row.get(5)?,
+                tone_style: row.get(6)?,
+                default_hashtags: serde_json::from_str(&hashtags_json).unwrap_or_default(),
+                max_hashtags: row.get::<_, i64>(8)?.max(0) as usize,
+                source_attribution_label: row.get(9)?,
+                first_comment_sources: row.get::<_, i64>(10)? == 1,
+                is_active: row.get::<_, i64>(11)? == 1,
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    /// Inserts or updates a niche using its stable ID. JSON fields are serialized here so
+    /// callers never need to construct SQL or know the storage representation.
+    pub fn save_niche(&self, niche: &Niche) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "INSERT INTO niches (id, name, slug, description, topic_keywords, target_language,
+                tone_style, default_hashtags, max_hashtags, source_attribution_label,
+                first_comment_sources, is_active, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, datetime('now'))
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name, slug=excluded.slug,
+                description=excluded.description, topic_keywords=excluded.topic_keywords,
+                target_language=excluded.target_language, tone_style=excluded.tone_style,
+                default_hashtags=excluded.default_hashtags, max_hashtags=excluded.max_hashtags,
+                source_attribution_label=excluded.source_attribution_label,
+                first_comment_sources=excluded.first_comment_sources,
+                is_active=excluded.is_active, updated_at=datetime('now')",
+            params![
+                niche.id, niche.name, niche.slug, niche.description,
+                serde_json::to_string(&niche.topic_keywords)?, niche.target_language, niche.tone_style,
+                serde_json::to_string(&niche.default_hashtags)?, niche.max_hashtags as i64,
+                niche.source_attribution_label, niche.first_comment_sources as i64, niche.is_active as i64
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Creates or updates an ingestion source. Returns its SQLite row ID.
+    pub fn save_source(&self, source: &IngestionSource) -> Result<i64> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        if source.id > 0 {
+            conn.execute(
+                "UPDATE ingestion_sources SET niche_id=?1, source_type=?2, name=?3, feed_url=?4,
+                    poll_interval_minutes=?5, is_active=?6, last_error=?7 WHERE id=?8",
+                params![source.niche_id, source.source_type, source.name, source.feed_url,
+                    source.poll_interval_minutes, source.is_active as i64, source.last_error, source.id],
+            )?;
+            Ok(source.id)
+        } else {
+            conn.execute(
+                "INSERT INTO ingestion_sources (niche_id, source_type, name, feed_url,
+                    poll_interval_minutes, is_active, last_error) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![source.niche_id, source.source_type, source.name, source.feed_url,
+                    source.poll_interval_minutes, source.is_active as i64, source.last_error],
+            )?;
+            Ok(conn.last_insert_rowid())
+        }
+    }
+
+    /// Deletes an ingestion source by ID.
+    pub fn delete_source(&self, source_id: i64) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute("DELETE FROM ingestion_sources WHERE id=?1", params![source_id])? > 0)
+    }
+
+    /// Updates editable draft copy before approval/publishing.
+    pub fn update_draft_content(&self, draft_id: i64, headline: &str, body: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute(
+            "UPDATE niche_drafts SET headline=?1, body=?2, updated_at=datetime('now')
+             WHERE id=?3 AND status IN ('new', 'drafted', 'rejected')",
+            params![headline, body, draft_id],
+        )? > 0)
+    }
+
+    /// Lists ingestion feeds across all niches.
+    pub fn list_sources(&self) -> Result<Vec<IngestionSource>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, niche_id, source_type, name, feed_url, poll_interval_minutes,
+                    is_active, last_polled_at, last_error
+             FROM ingestion_sources
+             ORDER BY id DESC",
+        )?;
+
+        let rows = stmt.query_map([], |row| {
+            Ok(IngestionSource {
+                id: row.get(0)?,
+                niche_id: row.get(1)?,
+                source_type: row.get(2)?,
+                name: row.get(3)?,
+                feed_url: row.get(4)?,
+                poll_interval_minutes: row.get(5)?,
+                is_active: row.get::<_, i64>(6)? == 1,
+                last_polled_at: row.get(7)?,
+                last_error: row.get(8)?,
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    /// Lists drafts filtered optionally by status (or all when `status_filter` is `None`).
+    pub fn list_drafts(&self, status_filter: Option<DraftStatus>, limit: usize) -> Result<Vec<NicheDraft>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let sql = if status_filter.is_some() {
+            "SELECT d.id, d.canonical_item_id, d.niche_id, COALESCE(n.name, d.niche_id),
+                    d.facebook_page_id, d.headline, d.body, d.social_hook,
+                    d.engagement_question, d.hashtags, d.post_mode, d.image_paths,
+                    d.rendered_card_path, COALESCE(c.source_name, 'Source'),
+                    COALESCE(c.url_origin, ''), d.status, d.created_at
+             FROM niche_drafts d
+             LEFT JOIN niches n ON d.niche_id = n.id
+             LEFT JOIN canonical_items c ON d.canonical_item_id = c.id
+             WHERE d.status = ?1
+             ORDER BY d.created_at DESC
+             LIMIT ?2"
+        } else {
+            "SELECT d.id, d.canonical_item_id, d.niche_id, COALESCE(n.name, d.niche_id),
+                    d.facebook_page_id, d.headline, d.body, d.social_hook,
+                    d.engagement_question, d.hashtags, d.post_mode, d.image_paths,
+                    d.rendered_card_path, COALESCE(c.source_name, 'Source'),
+                    COALESCE(c.url_origin, ''), d.status, d.created_at
+             FROM niche_drafts d
+             LEFT JOIN niches n ON d.niche_id = n.id
+             LEFT JOIN canonical_items c ON d.canonical_item_id = c.id
+             ORDER BY d.created_at DESC
+             LIMIT ?1"
+        };
+
+        let mut stmt = conn.prepare(sql)?;
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<NicheDraft> {
+            let hashtags_json: String = row.get(9)?;
+            let post_mode_raw: String = row.get(10)?;
+            let images_json: String = row.get(11)?;
+            let status_raw: String = row.get(15)?;
+            Ok(NicheDraft {
+                id: row.get(0)?,
+                canonical_item_id: row.get(1)?,
+                niche_id: row.get(2)?,
+                niche_name: row.get(3)?,
+                facebook_page_id: row.get(4)?,
+                headline: row.get(5)?,
+                body: row.get(6)?,
+                social_hook: row.get(7)?,
+                engagement_question: row.get(8)?,
+                hashtags: serde_json::from_str(&hashtags_json).unwrap_or_default(),
+                post_mode: PostMode::from_str_lossy(&post_mode_raw),
+                image_paths: serde_json::from_str(&images_json).unwrap_or_default(),
+                rendered_card_path: row.get(12)?,
+                source_name: row.get(13)?,
+                source_url: row.get(14)?,
+                status: DraftStatus::from_str_lossy(&status_raw),
+                created_at: row.get(16)?,
+            })
+        };
+
+        let rows = if let Some(status) = status_filter {
+            stmt.query_map(params![status.as_str(), limit as i64], map_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            stmt.query_map(params![limit as i64], map_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        Ok(rows)
+    }
+
+    /// Updates a draft's workflow status (e.g. Approved / Rejected).
+    pub fn update_draft_status(
+        &self,
+        draft_id: i64,
+        status: DraftStatus,
+        rejection_reason: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "UPDATE niche_drafts
+             SET status = ?1, rejection_reason = ?2, updated_at = datetime('now')
+             WHERE id = ?3",
+            params![status.as_str(), rejection_reason, draft_id],
+        )?;
+        Ok(())
+    }
+
+    /// Lists connected Facebook Pages (without exposing raw token envelopes).
+    pub fn list_facebook_pages(&self) -> Result<Vec<FacebookPage>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, niche_id, page_id, page_name, graph_api_version, token_type,
+                    token_expires_at, validation_status, is_active
+             FROM facebook_pages
+             ORDER BY page_name ASC",
+        )?;
+
+        let rows = stmt.query_map([], |row| {
+            Ok(FacebookPage {
+                id: row.get(0)?,
+                niche_id: row.get(1)?,
+                page_id: row.get(2)?,
+                page_name: row.get(3)?,
+                graph_api_version: row.get(4)?,
+                token_type: row.get(5)?,
+                token_expires_at: row.get(6)?,
+                validation_status: row.get(7)?,
+                is_active: row.get::<_, i64>(8)? == 1,
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initializes_schema_and_seeds() {
+        let db = Database::open_in_memory().expect("open memory db");
+        let metrics = db.overview_metrics().expect("metrics");
+        assert_eq!(metrics.active_niches, 1);
+        assert_eq!(metrics.active_sources, 1);
+        let niches = db.list_niches().expect("niches");
+        assert_eq!(niches[0].slug, "open-source-local-ai");
+    }
+
+    #[test]
+    fn saves_niches_sources_and_editable_drafts() {
+        let db = Database::open_in_memory().expect("open memory db");
+        let mut niche = db.list_niches().unwrap().remove(0);
+        niche.description = Some("Updated description".into());
+        niche.topic_keywords.push("rust".into());
+        db.save_niche(&niche).unwrap();
+        assert_eq!(db.list_niches().unwrap()[0].description.as_deref(), Some("Updated description"));
+
+        let source = IngestionSource {
+            id: 0, niche_id: Some(niche.id), source_type: "rss_feed".into(),
+            name: "Example feed".into(), feed_url: Some("https://example.com/feed.xml".into()),
+            poll_interval_minutes: 30, is_active: true, last_polled_at: None, last_error: None,
+        };
+        let source_id = db.save_source(&source).unwrap();
+        assert!(db.list_sources().unwrap().iter().any(|s| s.id == source_id));
+        assert!(db.delete_source(source_id).unwrap());
+        assert!(!db.delete_source(source_id).unwrap());
+    }
+}

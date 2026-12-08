@@ -1,0 +1,101 @@
+//! Application runtime state bridging local SQLite, tokio async tasks, and GPUI views.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Result;
+use directories::ProjectDirs;
+
+use crate::db::Database;
+use crate::domain::{
+    DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft, OverviewMetrics,
+};
+
+/// Active navigation workstation in Syndicate's sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    Overview,
+    NichesAndFeeds,
+    ReviewGate,
+    BrandStudio,
+    AiProviders,
+    FacebookSettings,
+}
+
+impl Route {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::NichesAndFeeds => "Niches & Feeds",
+            Self::ReviewGate => "Review Gate",
+            Self::BrandStudio => "Brand Studio",
+            Self::AiProviders => "AI Providers",
+            Self::FacebookSettings => "Facebook & Settings",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Self::Overview => "Zero-cost desktop mission control and local pipeline health",
+            Self::NichesAndFeeds => "Configure niche interests, Google News queries, and RSS feeds",
+            Self::ReviewGate => "Approve, edit, and publish curated drafts to Facebook Pages",
+            Self::BrandStudio => "Customize 3-grid visual cards and per-niche post formats",
+            Self::AiProviders => "Manage local Ollama and free-tier Groq / Gemini / CF key pools",
+            Self::FacebookSettings => "Manage Facebook Page tokens, Graph API version, and scheduler",
+        }
+    }
+}
+
+/// Core non-UI application service container shared across GPUI views.
+pub struct SyndicateCore {
+    pub db: Arc<Database>,
+    pub data_dir: PathBuf,
+    pub runtime: tokio::runtime::Runtime,
+}
+
+impl SyndicateCore {
+    pub fn initialize() -> Result<Self> {
+        let data_dir = resolve_data_dir();
+        let db_path = data_dir.join("syndicate.db");
+        let db = Arc::new(Database::open(&db_path)?);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .worker_threads(2)
+            .build()?;
+
+        Ok(Self {
+            db,
+            data_dir,
+            runtime,
+        })
+    }
+
+    pub fn snapshot(&self) -> AppSnapshot {
+        AppSnapshot {
+            metrics: self.db.overview_metrics().unwrap_or_default(),
+            niches: self.db.list_niches().unwrap_or_default(),
+            sources: self.db.list_sources().unwrap_or_default(),
+            drafts: self
+                .db
+                .list_drafts(Some(DraftStatus::Drafted), 50)
+                .unwrap_or_default(),
+            pages: self.db.list_facebook_pages().unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AppSnapshot {
+    pub metrics: OverviewMetrics,
+    pub niches: Vec<Niche>,
+    pub sources: Vec<IngestionSource>,
+    pub drafts: Vec<NicheDraft>,
+    pub pages: Vec<FacebookPage>,
+}
+
+fn resolve_data_dir() -> PathBuf {
+    if let Some(proj) = ProjectDirs::from("io", "syndicate", "Syndicate") {
+        return proj.data_local_dir().to_path_buf();
+    }
+    PathBuf::from("./data")
+}

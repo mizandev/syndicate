@@ -1,0 +1,227 @@
+//! Core domain types for Syndicate.
+
+use serde::{Deserialize, Serialize};
+
+/// Supported Facebook publishing modes for a niche draft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PostMode {
+    BrandedCard,
+    SourcePhoto,
+    Gallery,
+    LinkCard,
+    TextOnly,
+}
+
+impl PostMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::BrandedCard => "branded_card",
+            Self::SourcePhoto => "source_photo",
+            Self::Gallery => "gallery",
+            Self::LinkCard => "link_card",
+            Self::TextOnly => "text_only",
+        }
+    }
+
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw {
+            "source_photo" => Self::SourcePhoto,
+            "gallery" => Self::Gallery,
+            "link_card" => Self::LinkCard,
+            "text_only" => Self::TextOnly,
+            _ => Self::BrandedCard,
+        }
+    }
+}
+
+/// Editorial workflow state of a niche draft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftStatus {
+    New,
+    Drafted,
+    Approved,
+    Publishing,
+    Published,
+    Rejected,
+    DeadLetter,
+}
+
+impl DraftStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::Drafted => "drafted",
+            Self::Approved => "approved",
+            Self::Publishing => "publishing",
+            Self::Published => "published",
+            Self::Rejected => "rejected",
+            Self::DeadLetter => "dead_letter",
+        }
+    }
+
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw {
+            "new" => Self::New,
+            "approved" => Self::Approved,
+            "publishing" => Self::Publishing,
+            "published" => Self::Published,
+            "rejected" => Self::Rejected,
+            "dead_letter" => Self::DeadLetter,
+            _ => Self::Drafted,
+        }
+    }
+}
+
+/// Zero-cost / local LLM providers supported by Syndicate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LlmProvider {
+    Ollama,
+    Groq,
+    Gemini,
+    Cloudflare,
+    Openai,
+    Custom,
+}
+
+impl LlmProvider {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ollama => "ollama",
+            Self::Groq => "groq",
+            Self::Gemini => "gemini",
+            Self::Cloudflare => "cloudflare",
+            Self::Openai => "openai",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw {
+            "ollama" => Self::Ollama,
+            "groq" => Self::Groq,
+            "gemini" => Self::Gemini,
+            "cloudflare" => Self::Cloudflare,
+            "openai" => Self::Openai,
+            _ => Self::Custom,
+        }
+    }
+}
+
+/// User-configured niche channel (replaces hardcoded locality brand).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Niche {
+    pub id: String,
+    pub name: String,
+    pub slug: String,
+    pub description: Option<String>,
+    pub topic_keywords: Vec<String>,
+    pub target_language: String,
+    pub tone_style: String,
+    pub default_hashtags: Vec<String>,
+    pub max_hashtags: usize,
+    pub source_attribution_label: String,
+    pub first_comment_sources: bool,
+    pub is_active: bool,
+}
+
+/// Visual card and media preferences for a niche.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NicheBranding {
+    pub niche_id: String,
+    pub post_mode: PostMode,
+    pub brand_text: String,
+    pub logo_path: Option<String>,
+    pub aspect_ratio: String,
+    pub title_color: String,
+    pub title_font_base_px: u32,
+    pub branding_color: String,
+    pub second_grid_bg_color: String,
+    pub second_grid_text_color: String,
+    pub divider_color: String,
+    pub third_grid_bg_color: String,
+    pub third_grid_text_color: String,
+    pub font_path: Option<String>,
+}
+
+/// Configured feed or URL source feeding into a niche.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IngestionSource {
+    pub id: i64,
+    pub niche_id: Option<String>,
+    pub source_type: String,
+    pub name: String,
+    pub feed_url: Option<String>,
+    pub poll_interval_minutes: i64,
+    pub is_active: bool,
+    pub last_polled_at: Option<String>,
+    pub last_error: Option<String>,
+}
+
+/// Deduplicated source article or item harvested from the web.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CanonicalItem {
+    pub id: i64,
+    pub url_origin: String,
+    pub url_hash: String,
+    pub source_name: String,
+    pub title_clean: String,
+    pub full_content: Option<String>,
+    pub published_at: Option<String>,
+    pub url_img_lead: Option<String>,
+    pub url_img_og: Option<String>,
+    pub local_img_path: Option<String>,
+    pub child_ids: Vec<i64>,
+    pub status: String,
+}
+
+/// Editorial draft queued for Review Gate & Facebook Page publishing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NicheDraft {
+    pub id: i64,
+    pub canonical_item_id: i64,
+    pub niche_id: String,
+    pub niche_name: String,
+    pub facebook_page_id: Option<String>,
+    pub headline: String,
+    pub body: String,
+    pub social_hook: Option<String>,
+    pub engagement_question: Option<String>,
+    pub hashtags: Vec<String>,
+    pub post_mode: PostMode,
+    pub image_paths: Vec<String>,
+    pub rendered_card_path: Option<String>,
+    pub source_name: String,
+    pub source_url: String,
+    pub status: DraftStatus,
+    pub created_at: String,
+}
+
+/// Target Facebook Page credentials & token health metadata.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FacebookPage {
+    pub id: String,
+    pub niche_id: Option<String>,
+    pub page_id: String,
+    pub page_name: String,
+    pub graph_api_version: String,
+    pub token_type: Option<String>,
+    pub token_expires_at: Option<i64>,
+    pub validation_status: String,
+    pub is_active: bool,
+}
+
+/// Summary counts shown on the Overview workstation.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct OverviewMetrics {
+    pub active_niches: usize,
+    pub active_sources: usize,
+    pub canonical_items: usize,
+    pub drafts_pending_review: usize,
+    pub drafts_approved: usize,
+    pub drafts_published: usize,
+    pub connected_pages: usize,
+    pub active_ai_keys: usize,
+}

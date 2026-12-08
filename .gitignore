@@ -1,0 +1,26 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+Cargo.lock
+
+# Local SQLite databases & journals
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Local media cache & secrets
+/data/
+/media/
+.env
+.env.*
+.dev.vars
+*.key
+*.pem
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

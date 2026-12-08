@@ -1,0 +1,362 @@
+//! Reusable UI panels and views for Syndicate's six workstations.
+
+use gpui_kit::component::{
+    ActiveTheme, Icon, IconName, Sizable,
+    button::{Button, ButtonVariants},
+    input::{Input, InputState},
+    label::Label,
+};
+use gpui_kit::*;
+
+use crate::app::AppSnapshot;
+use crate::domain::{DraftStatus, NicheDraft};
+use crate::ingestion::{GoogleNewsModifiers, GoogleNewsOptions, build_google_news_url};
+
+/// Shared metric tile used across Overview and sub-dashboards.
+pub fn stat_card(id: &'static str, title: &'static str, value: String, hint: &'static str, cx: &App) -> impl IntoElement {
+    v_flex()
+        .id(id)
+        .flex_1()
+        .min_w(px(160.))
+        .p_4()
+        .gap_1()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().group_box)
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(title),
+        )
+        .child(div().text_2xl().font_bold().child(value))
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(hint),
+        )
+}
+
+/// Shared bordered container panel.
+pub fn section_panel(title: &'static str, cx: &App) -> Div {
+    v_flex()
+        .p_4()
+        .gap_3()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().group_box)
+        .child(div().text_sm().font_bold().child(title))
+}
+
+pub fn render_overview(snapshot: &AppSnapshot, cx: &App) -> impl IntoElement {
+    let m = &snapshot.metrics;
+    v_flex()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_3()
+                .child(stat_card(
+                    "kpi-niches",
+                    "Active Niches",
+                    m.active_niches.to_string(),
+                    "Topic channels configured",
+                    cx,
+                ))
+                .child(stat_card(
+                    "kpi-sources",
+                    "Ingestion Feeds",
+                    m.active_sources.to_string(),
+                    "Google News & RSS streams",
+                    cx,
+                ))
+                .child(stat_card(
+                    "kpi-review",
+                    "Pending Review",
+                    m.drafts_pending_review.to_string(),
+                    "Drafts waiting in Review Gate",
+                    cx,
+                ))
+                .child(stat_card(
+                    "kpi-published",
+                    "Published to FB",
+                    m.drafts_published.to_string(),
+                    "Delivered at $0 cloud cost",
+                    cx,
+                )),
+        )
+        .child(
+            section_panel("Zero-Cost Local Stack Status", cx)
+                .child(Label::new("• Database: Local SQLite (WAL mode) — $0/month"))
+                .child(Label::new("• Media & Cards: Local disk + direct Facebook binary multipart upload — $0/month"))
+                .child(Label::new("• Scraper / WAF / Renderer: Direct reqwest + local headless Edge/Chrome — $0/month"))
+                .child(Label::new("• AI Inference: Local Ollama + rotated free-tier Groq / Gemini / Cloudflare keys — $0/month")),
+        )
+        .child(
+            section_panel("Active Niche Channels", cx).children(
+                snapshot.niches.iter().enumerate().map(|(ix, niche)| {
+                    h_flex()
+                        .id(("overview-niche", ix))
+                        .justify_between()
+                        .p_2()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(div().font_semibold().child(niche.name.clone()))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!(
+                                            "lang: {} • tone: {} • hashtags: {}",
+                                            niche.target_language,
+                                            niche.tone_style,
+                                            niche.default_hashtags.join(" ")
+                                        )),
+                                ),
+                        )
+                        .child(Icon::new(IconName::CircleCheck).text_color(cx.theme().primary))
+                }),
+            ),
+        )
+}
+
+pub fn render_niches_and_feeds(
+    snapshot: &AppSnapshot,
+    query_input: &Entity<InputState>,
+    cx: &App,
+) -> impl IntoElement {
+    let preview_query = query_input.read(cx).value().to_string();
+    let built_url = if preview_query.trim().is_empty() {
+        "Type a niche topic above to preview a declarative Google News RSS URL...".to_string()
+    } else {
+        build_google_news_url(&GoogleNewsOptions {
+            query: preview_query,
+            language: Some("en-US".to_string()),
+            country: Some("US".to_string()),
+            edition: Some("US:en".to_string()),
+            modifiers: GoogleNewsModifiers {
+                when: Some("2d".to_string()),
+                ..Default::default()
+            },
+        })
+        .url
+    };
+
+    v_flex()
+        .gap_4()
+        .child(
+            section_panel("Declarative Google News Query Preview", cx)
+                .child(Input::new(query_input))
+                .child(
+                    div()
+                        .p_2()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().background)
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(built_url),
+                ),
+        )
+        .child(
+            section_panel("Configured Ingestion Sources", cx).children(
+                snapshot.sources.iter().enumerate().map(|(ix, src)| {
+                    h_flex()
+                        .id(("src-row", ix))
+                        .justify_between()
+                        .p_2()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(div().font_semibold().child(src.name.clone()))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(src.feed_url.clone().unwrap_or_default()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!("{} • every {}m", src.source_type, src.poll_interval_minutes)),
+                        )
+                }),
+            ),
+        )
+}
+
+pub fn render_review_gate(
+    snapshot: &AppSnapshot,
+    selected_draft_id: Option<i64>,
+    on_select: impl Fn(i64) + Clone + 'static,
+    on_approve: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
+    on_reject: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let selected: Option<&NicheDraft> = selected_draft_id
+        .and_then(|id| snapshot.drafts.iter().find(|d| d.id == id))
+        .or_else(|| snapshot.drafts.first());
+
+    h_flex()
+        .gap_4()
+        .flex_1()
+        .min_h_0()
+        .child(
+            v_flex()
+                .w(px(320.))
+                .gap_2()
+                .p_3()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().group_box)
+                .child(div().font_bold().text_sm().child(format!(
+                    "Review Queue ({})",
+                    snapshot.drafts.len()
+                )))
+                .when(snapshot.drafts.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .p_4()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("No pending drafts yet. Configure a Niche feed and run ingestion to populate Review Gate."),
+                    )
+                })
+                .children(snapshot.drafts.iter().map(|draft| {
+                    let draft_id = draft.id;
+                    let is_selected = selected.is_some_and(|s| s.id == draft_id);
+                    let select_cb = on_select.clone();
+                    Button::new(("draft-item", draft_id as usize))
+                        .small()
+                        .selected(is_selected)
+                        .label(draft.headline.clone())
+                        .on_click(move |_, _, _| select_cb(draft_id))
+                })),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .p_4()
+                .gap_3()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().group_box)
+                .map(|this| match selected {
+                    Some(draft) => {
+                        let id = draft.id;
+                        let approve_cb = on_approve.clone();
+                        let reject_cb = on_reject.clone();
+                        this.child(div().text_lg().font_bold().child(draft.headline.clone()))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "{} • {} • {:?}",
+                                        draft.niche_name, draft.source_name, draft.post_mode
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .p_3()
+                                    .rounded(cx.theme().radius)
+                                    .bg(cx.theme().background)
+                                    .child(draft.body.clone()),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("approve-draft")
+                                            .primary()
+                                            .icon(IconName::Check)
+                                            .label("Approve for Facebook")
+                                            .on_click(move |_, window, cx| approve_cb(id, window, cx)),
+                                    )
+                                    .child(
+                                        Button::new("reject-draft")
+                                            .danger()
+                                            .icon(IconName::CircleX)
+                                            .label("Reject")
+                                            .on_click(move |_, window, cx| reject_cb(id, window, cx)),
+                                    ),
+                            )
+                    }
+                    None => this.child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Select a draft from the queue to inspect caption, visual card preview, and Facebook dispatch controls."),
+                    ),
+                }),
+        )
+}
+
+pub fn render_brand_studio(cx: &App) -> impl IntoElement {
+    section_panel("3-Grid Social Card Studio (Local Headless Edge/Chrome)", cx)
+        .child(Label::new("• Grid 1: Lead/Source/AI image + dark gradient scrim + bold headline"))
+        .child(Label::new("• Grid 2: Brand logo + niche mark + publication date bar"))
+        .child(Label::new("• Grid 3: Source attribution & Syndicate badge bar"))
+        .child(Label::new("• Supported ratios: 1:1 (1080×1080), 4:5 (1080×1350), 16:9 (1280×720)"))
+}
+
+pub fn render_ai_providers(snapshot: &AppSnapshot, cx: &App) -> impl IntoElement {
+    section_panel("Zero-Cost AI Provider Pool", cx)
+        .child(Label::new(format!(
+            "Configured active keys in encrypted vault: {}",
+            snapshot.metrics.active_ai_keys
+        )))
+        .child(Label::new("• Local Ollama: http://localhost:11434/v1 ($0, offline-capable)"))
+        .child(Label::new("• Groq Free Tier: OpenAI-compatible rotation with HTTP 429 cooldown tracking"))
+        .child(Label::new("• Google Gemini Free Tier: OpenAI-compatible v1beta endpoint"))
+        .child(Label::new("• Cloudflare Workers AI Free Tier: Account-scoped OpenAI endpoint"))
+}
+
+pub fn render_facebook_settings(snapshot: &AppSnapshot, db_path: String, cx: &App) -> impl IntoElement {
+    v_flex()
+        .gap_4()
+        .child(
+            section_panel("Connected Facebook Pages", cx)
+                .when(snapshot.pages.is_empty(), |this| {
+                    this.child(Label::new("No Facebook Pages connected yet. Add a Page ID + Page Access Token (encrypted via AES-GCM-256)."))
+                })
+                .children(snapshot.pages.iter().enumerate().map(|(ix, page)| {
+                    h_flex()
+                        .id(("fb-page", ix))
+                        .justify_between()
+                        .p_2()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(div().font_semibold().child(page.page_name.clone()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!("{} • {}", page.graph_api_version, page.validation_status)),
+                        )
+                })),
+        )
+        .child(
+            section_panel("Local Runtime Paths", cx)
+                .child(Label::new(format!("SQLite Database: {db_path}")))
+                .child(Label::new("Graph API Policy: Targets Facebook Pages via /{page_id}/photos and /{page_id}/feed (Meta deprecated Groups API in v19+).")),
+        )
+}
+
+#[allow(dead_code)]
+fn _status_label(status: DraftStatus) -> &'static str {
+    status.as_str()
+}

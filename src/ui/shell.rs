@@ -1,0 +1,290 @@
+//! Main GPUI Kit desktop window shell for Syndicate.
+
+use gpui_kit::component::{
+    ActiveTheme, Icon, IconName, Sizable, Theme, ThemeMode,
+    button::{Button, ButtonVariants},
+    input::{InputEvent, InputState},
+    sidebar::{
+        Sidebar, SidebarCollapsible, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu,
+        SidebarMenuItem, SidebarToggleButton,
+    },
+    *,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::app::{AppSnapshot, Route, SyndicateCore};
+use crate::domain::DraftStatus;
+use crate::ui::views;
+
+pub struct SyndicateShell {
+    core: SyndicateCore,
+    snapshot: AppSnapshot,
+    route: Route,
+    sidebar_collapsed: bool,
+    selected_draft_id: Option<i64>,
+    query_input: Entity<InputState>,
+    status_note: Option<SharedString>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl SyndicateShell {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let core = SyndicateCore::initialize().expect("failed to initialize Syndicate local core");
+        let snapshot = core.snapshot();
+        let selected_draft_id = snapshot.drafts.first().map(|d| d.id);
+
+        let query_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("e.g. \"open source AI\" OR \"local LLM\"")
+        });
+
+        let sub = cx.subscribe_in(&query_input, window, |_, _, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+
+        Self {
+            core,
+            snapshot,
+            route: Route::Overview,
+            sidebar_collapsed: false,
+            selected_draft_id,
+            query_input,
+            status_note: None,
+            _subscriptions: vec![sub],
+        }
+    }
+
+    fn refresh_snapshot(&mut self, cx: &mut Context<Self>) {
+        self.snapshot = self.core.snapshot();
+        if self.selected_draft_id.is_none() {
+            self.selected_draft_id = self.snapshot.drafts.first().map(|d| d.id);
+        }
+        self.status_note = Some("Refreshed local SQLite snapshot.".into());
+        cx.notify();
+    }
+
+    fn nav_item(
+        &self,
+        label: &'static str,
+        icon: IconName,
+        target: Route,
+        cx: &mut Context<Self>,
+    ) -> SidebarMenuItem {
+        SidebarMenuItem::new(label)
+            .icon(icon)
+            .active(self.route == target)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.route = target;
+                cx.notify();
+            }))
+    }
+}
+
+impl Render for SyndicateShell {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let icon_collapsed = self.sidebar_collapsed;
+        let is_dark = cx.theme().mode == ThemeMode::Dark;
+
+        let menu = SidebarMenu::new().children([
+            self.nav_item("Overview", IconName::LayoutDashboard, Route::Overview, cx),
+            self.nav_item("Niches & Feeds", IconName::Globe, Route::NichesAndFeeds, cx),
+            self.nav_item("Review Gate", IconName::Inbox, Route::ReviewGate, cx),
+            self.nav_item("Brand Studio", IconName::Palette, Route::BrandStudio, cx),
+            self.nav_item("AI Providers", IconName::Bot, Route::AiProviders, cx),
+            self.nav_item("Facebook & Settings", IconName::Settings, Route::FacebookSettings, cx),
+        ]);
+
+        let db_display = self
+            .core
+            .db
+            .db_path()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| ":memory:".to_string());
+
+        let entity_handle = cx.entity().downgrade();
+        let entity_approve = entity_handle.clone();
+        let entity_reject = entity_handle.clone();
+
+        h_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(
+                Sidebar::new("syndicate-sidebar")
+                    .collapsible(SidebarCollapsible::Icon)
+                    .collapsed(self.sidebar_collapsed)
+                    .w(px(240.))
+                    .header(
+                        SidebarHeader::new()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .size_8()
+                                    .flex_shrink_0()
+                                    .rounded(cx.theme().radius)
+                                    .bg(cx.theme().sidebar_primary)
+                                    .text_color(cx.theme().sidebar_primary_foreground)
+                                    .child(Icon::new(IconName::GalleryVerticalEnd)),
+                            )
+                            .when(!icon_collapsed, |this| {
+                                this.child(
+                                    v_flex()
+                                        .flex_1()
+                                        .overflow_hidden()
+                                        .child(div().font_bold().child("Syndicate"))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child("$0 FB Niche Desk"),
+                                        ),
+                                )
+                            }),
+                    )
+                    .child(SidebarGroup::new("Workspace").child(menu))
+                    .footer(
+                        SidebarFooter::new().child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(IconName::HardDrive)
+                                .when(!icon_collapsed, |this| {
+                                    this.child(div().text_xs().child("Local SQLite • $0"))
+                                }),
+                        ),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .h_full()
+                    .flex_1()
+                    .min_w_0()
+                    .p_5()
+                    .gap_4()
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        SidebarToggleButton::new()
+                                            .collapsed(icon_collapsed)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.sidebar_collapsed = !this.sidebar_collapsed;
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .child(div().text_lg().font_bold().child(self.route.title()))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(self.route.subtitle()),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("refresh-btn")
+                                            .small()
+                                            .icon(IconName::RefreshCw)
+                                            .label("Refresh")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.refresh_snapshot(cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("theme-btn")
+                                            .small()
+                                            .icon(if is_dark { IconName::Sun } else { IconName::Moon })
+                                            .label(if is_dark { "Light" } else { "Dark" })
+                                            .on_click(move |_, _, cx| {
+                                                let next = if cx.theme().mode == ThemeMode::Dark {
+                                                    ThemeMode::Light
+                                                } else {
+                                                    ThemeMode::Dark
+                                                };
+                                                Theme::change(next, None, cx);
+                                            }),
+                                    ),
+                            ),
+                    )
+                    .when_some(self.status_note.clone(), |this, note| {
+                        this.child(
+                            div()
+                                .px_3()
+                                .py_1p5()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .text_xs()
+                                .child(note),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .child(match self.route {
+                                Route::Overview => views::render_overview(&self.snapshot, cx).into_any_element(),
+                                Route::NichesAndFeeds => {
+                                    views::render_niches_and_feeds(&self.snapshot, &self.query_input, cx)
+                                        .into_any_element()
+                                }
+                                Route::ReviewGate => views::render_review_gate(
+                                    &self.snapshot,
+                                    self.selected_draft_id,
+                                    move |id| {
+                                        let _ = id;
+                                    },
+                                    move |id, _, cx| {
+                                        if let Some(view) = entity_approve.upgrade() {
+                                            view.update(cx, |this, cx| {
+                                                let _ = this.core.db.update_draft_status(
+                                                    id,
+                                                    DraftStatus::Approved,
+                                                    None,
+                                                );
+                                                this.refresh_snapshot(cx);
+                                            });
+                                        }
+                                    },
+                                    move |id, _, cx| {
+                                        if let Some(view) = entity_reject.upgrade() {
+                                            view.update(cx, |this, cx| {
+                                                let _ = this.core.db.update_draft_status(
+                                                    id,
+                                                    DraftStatus::Rejected,
+                                                    Some("Rejected in Review Gate"),
+                                                );
+                                                this.refresh_snapshot(cx);
+                                            });
+                                        }
+                                    },
+                                    cx,
+                                )
+                                .into_any_element(),
+                                Route::BrandStudio => views::render_brand_studio(cx).into_any_element(),
+                                Route::AiProviders => {
+                                    views::render_ai_providers(&self.snapshot, cx).into_any_element()
+                                }
+                                Route::FacebookSettings => {
+                                    views::render_facebook_settings(&self.snapshot, db_display, cx)
+                                        .into_any_element()
+                                }
+                            }),
+                    ),
+            )
+    }
+}
