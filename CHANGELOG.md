@@ -4,6 +4,24 @@ All notable changes to Syndicate. Dates are when the work landed locally.
 
 ## Unreleased
 
+### 2026-12-14: Less typing, one-click keys, guided Facebook setup
+
+**Added**
+
+- **Get a Free Key** for Groq, Gemini and Cloudflare: opens the provider's key page in your
+  browser, picks up the key when you copy it, checks it, saves it encrypted and clears the
+  clipboard. Cloudflare's Account ID is looked up from the token, also for pasted keys.
+- Guided Facebook setup in three steps (Page, your own Meta app, token). Copied App ID,
+  App Secret and access token are picked up automatically; a user token is extended with
+  your app and every Page you manage is connected with a non-expiring Page token.
+- Quick-pick choices under settings (posting hours, gaps, daily cap, search interval,
+  drafts per run, duplicate matching, Graph version, Ollama address), the Edge/Chrome
+  found on this PC plus a file picker for the browser path, and country, tone, source
+  label, max hashtags and hashtag ideas in the niche form.
+- Story photo taken from the article itself (og:image only as a fallback), bylines,
+  "Published/Updated" and reading-time lines trimmed, and publish dates checked against
+  the publisher's own date. Bengali body text uses a heavier weight.
+
 ### 2026-12-14: Article fetching and parsing
 
 **Changed**

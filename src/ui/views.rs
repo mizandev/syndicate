@@ -812,8 +812,8 @@ pub fn render_facebook_settings(
     v_flex()
         .gap_4()
         .child(
-            section_panel("Connect a Facebook Page", cx)
-                .child(note_text("Paste a Page access token. Syndicate asks Facebook which Page it belongs to, stores the token encrypted and links the Page to your niche. The user guide explains how to get a long-lived token for free.", cx))
+            section_panel("Or Paste a Token by Hand", cx)
+                .child(note_text("A Page token connects that Page. A user token connects every Page you manage, and is extended to a long-lived one first when your Meta app is saved above. Stored encrypted.", cx))
                 .child(
                     h_flex()
                         .gap_2()

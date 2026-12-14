@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, params};
+use rusqlite::{OptionalExtension, Connection, params};
 
 use crate::domain::{
     AiKeySummary, AiSecretRecord, ApiUsageRecord, CanonicalArticle, DraftCandidate, DraftStatus, FacebookPage,
@@ -780,6 +780,60 @@ impl Database {
             params![provider.as_str(), secret_name.trim(), envelope, ext.to_string()],
         )?;
         Ok(conn.last_insert_rowid())
+    }
+
+    /// Stores the person's own Meta app (ID in the clear, secret encrypted), replacing any
+    /// earlier one. It is only used to extend Facebook tokens.
+    pub fn save_facebook_app(&self, app_id: &str, app_secret: &str, master_key: &str) -> Result<()> {
+        anyhow::ensure!(!app_id.trim().is_empty() && !app_secret.trim().is_empty(), "App ID and secret are both needed");
+        let envelope = crate::crypto::encrypt_envelope(app_secret.trim(), master_key)?;
+        let ext = serde_json::json!({
+            "app_id": app_id.trim(),
+            "masked_id": crate::crypto::mask_credential(app_secret),
+        });
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute("DELETE FROM system_secrets WHERE provider = 'facebook_app'", [])?;
+        conn.execute(
+            "INSERT INTO system_secrets (provider, secret_name, envelope_data, ext_data)
+             VALUES ('facebook_app', 'meta-app', ?1, ?2)",
+            params![envelope, ext.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// The saved Meta app's ID, without decrypting the secret.
+    pub fn facebook_app_id(&self) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let ext: Option<String> = conn
+            .query_row(
+                "SELECT ext_data FROM system_secrets WHERE provider = 'facebook_app' ORDER BY id DESC LIMIT 1",
+                [],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(ext
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|v| v["app_id"].as_str().map(str::to_string)))
+    }
+
+    /// The saved Meta app's ID and decrypted secret.
+    pub fn facebook_app(&self, master_key: &str) -> Result<Option<(String, String)>> {
+        let row: Option<(String, Option<String>)> = {
+            let conn = self.conn.lock().expect("sqlite mutex poisoned");
+            conn.query_row(
+                "SELECT envelope_data, ext_data FROM system_secrets WHERE provider = 'facebook_app' ORDER BY id DESC LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+        };
+        let Some((envelope, ext)) = row else { return Ok(None) };
+        let app_id = ext
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|v| v["app_id"].as_str().map(str::to_string));
+        let Some(app_id) = app_id else { return Ok(None) };
+        Ok(Some((app_id, crate::crypto::decrypt_envelope(&envelope, master_key)?)))
     }
 
     /// Lists every stored AI key for the AI Providers screen, without decrypting anything.

@@ -46,9 +46,16 @@ free quota further.
 
 Free limits change from time to time; each provider's console shows the current numbers.
 
-In Syndicate, open **AI Providers**, pick the service, give the key a label (for example
-`groq-personal-1`), paste the key and click **Save**. For Cloudflare, also paste the Account
-ID. Keys are encrypted before they are stored.
+**The quick way.** In Syndicate, open **AI Providers** and click **Get a Free Key** under
+the service. Its key page opens in your browser. Sign up or sign in there (Syndicate never
+sees your password), create a key and click its copy button. Syndicate notices the copied
+key, checks it with the service, saves it encrypted and clears it from your clipboard. For
+Cloudflare it also looks up your Account ID, so there is nothing else to copy. Use
+**Stop Waiting** if you change your mind; it stops by itself after 10 minutes.
+
+**By hand.** Under **Or Paste a Key by Hand**, pick the service, paste the key and click
+**Save**. The label is optional. For Cloudflare, leave Account ID empty and Syndicate looks
+it up from the token.
 
 The **Drafting Order** panel shows which services are ready. When a service hits its rate
 limit, Syndicate rests that key until the limit resets.
@@ -62,12 +69,12 @@ A niche is one topic you publish about, usually one Facebook Page. Open **Niches
 | Field | What it does |
 | --- | --- |
 | Name | Shown in the app and on the Overview. |
-| Country | Two letters, such as `BD`, `IN` or `US`. Picks the local Google News edition. |
+| Country | Two letters, such as `BD`, `IN` or `US`. Picks the local Google News edition. Click a country under the field instead of typing. |
 | Description | Optional note for yourself and the AI. |
 | Topic keywords | Comma separated. They keep the AI on topic and help spot the same story from different outlets. |
-| Writing tone | For example "clear and factual" or "friendly and upbeat". |
+| Writing tone | Pick one of the suggestions under the field, or write your own. |
 | Source line label | The text before outlet names on cards and in the sources comment, such as `Sources:`. |
-| Default hashtags, Max hashtags | Hashtags added to posts, and the most a post may carry. |
+| Default hashtags, Max hashtags | Hashtags added to posts, and the most a post may carry. Hashtag ideas built from the name and keywords appear under the field; click one to add or remove it. |
 | Source links in first comment | Puts article links in the first comment instead of the caption, which Facebook tends to show to more people. |
 | Active | Paused niches are not searched or drafted. |
 
@@ -91,30 +98,34 @@ Click **Save Niche** (or **Create Niche**) when done. Use **New Niche** for anot
 
 ## 4. Connect a Facebook Page
 
-Syndicate posts with a **Page access token**. The steps below give a token that does not
-expire on a timer.
+Syndicate posts with a **Page access token**. Facebook does not let any app create Pages or
+hand out tokens on your behalf, so you click through Facebook's own screens yourself. Open
+**Facebook & Settings**; the **Connect a Facebook Page** panel has three steps, and each
+button opens the right Facebook screen in your browser. Syndicate picks up what you copy,
+so there is nothing to type.
 
-1. Go to [developers.facebook.com](https://developers.facebook.com), create an app (type
-   **Business**) and note its **App ID** and **App Secret**.
-2. Open the **Graph API Explorer**, select your app, and generate a **User token** with these
-   permissions: `pages_show_list`, `pages_manage_posts`, `pages_read_engagement` and
-   `pages_manage_engagement`. You must be an admin of the Page.
-3. Exchange it for a long-lived user token (about 60 days). In a browser, open:
+1. **Have a Facebook Page.** Skip this if you already run one. **Create a Page on Facebook**
+   opens Facebook's Page creation screen.
+2. **Your own free Meta app.** This is what keeps Page tokens from expiring. Click
+   **Create a Free Meta App** (or **I Have an App** if you made one before), create an app
+   with the use case for managing a Page, then go to **App settings > Basic**. Copy the
+   **App ID**, click **Show** next to **App Secret** and copy that too. Syndicate checks the
+   pair with Facebook and stores the secret encrypted.
+3. **Get a token and connect.** Click **Get a Token and Connect My Pages**. Graph API
+   Explorer opens. Pick your app, add the permissions `pages_show_list`,
+   `pages_manage_posts`, `pages_read_engagement` and `pages_manage_engagement`, click
+   **Generate Access Token**, allow your Pages, then copy the token. Syndicate exchanges it
+   for a long-lived token with your app, finds every Page you manage, and stores each Page
+   token encrypted. These Page tokens have no expiry date. New Pages are linked to your
+   first niche.
 
-   ```
-   https://graph.facebook.com/oauth/access_token?grant_type=fb_exchange_token&client_id=APP_ID&client_secret=APP_SECRET&fb_exchange_token=SHORT_USER_TOKEN
-   ```
-
-   Do this only on your own PC, because the address contains your App Secret.
-4. With the long-lived user token, open `https://graph.facebook.com/me/accounts?access_token=LONG_USER_TOKEN`.
-   Copy the `access_token` shown for your Page. This Page token has no expiry date.
-5. In Syndicate, open **Facebook & Settings**, paste the Page token and click **Connect Page**.
-   Syndicate asks Facebook which Page it belongs to, stores the token encrypted and links
-   the Page to your niche.
+**By hand.** Under **Or Paste a Token by Hand** you can paste either a Page token (connects
+that Page) or a user token (connects every Page you manage, extended first if your app is
+saved).
 
 A Page token can still stop working if you change your Facebook password, lose your admin
 role on the Page, or remove the app. Use **Check Token** to test it at any time; if it fails,
-repeat the steps above and connect again.
+run step 3 again.
 
 ## 5. Design your cards
 

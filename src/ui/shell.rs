@@ -38,6 +38,7 @@ pub struct SyndicateShell {
     niche_editor: Entity<crate::ui::niches::NicheEditor>,
     settings_panel: Entity<crate::ui::settings::SettingsPanel>,
     key_setup: Entity<crate::ui::key_setup::KeySetup>,
+    facebook_setup: Entity<crate::ui::facebook_setup::FacebookSetup>,
     draft_editor: Entity<crate::ui::draft_editor::DraftEditor>,
     article_query: Entity<InputState>,
     article_page: usize,
@@ -73,7 +74,7 @@ impl SyndicateShell {
         let page_token_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder("Paste a Facebook Page Access Token (stored encrypted)")
+                .placeholder("Paste a Facebook Page or user access token (stored encrypted)")
         });
 
         let sub = cx.subscribe_in(&article_query, window, |this, _, ev: &InputEvent, _, cx| {
@@ -133,6 +134,15 @@ impl SyndicateShell {
                 (core.db.clone(), core.master_key.clone(), core.runtime.handle().clone());
             cx.new(|_| crate::ui::key_setup::KeySetup::new(db, master_key, runtime))
         };
+        let facebook_setup = {
+            let (db, master_key, runtime) =
+                (core.db.clone(), core.master_key.clone(), core.runtime.handle().clone());
+            cx.new(|_| crate::ui::facebook_setup::FacebookSetup::new(db, master_key, runtime))
+        };
+        let fb_sub = cx.subscribe(
+            &facebook_setup,
+            |this, _, _: &crate::ui::facebook_setup::FacebookChanged, cx| this.refresh_snapshot(cx),
+        );
         let key_sub = cx.subscribe(
             &key_setup,
             |this, _, _: &crate::ui::key_setup::KeySaved, cx| this.refresh_snapshot(cx),
@@ -167,10 +177,11 @@ impl SyndicateShell {
             niche_editor,
             settings_panel,
             key_setup,
+            facebook_setup,
             draft_editor,
             article_query,
             article_page: 0,
-            _subscriptions: vec![sub, niches_sub, settings_sub, draft_sub, key_sub],
+            _subscriptions: vec![sub, niches_sub, settings_sub, draft_sub, key_sub, fb_sub],
         }
     }
 
@@ -372,28 +383,16 @@ impl SyndicateShell {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = runtime
-                .spawn(async move {
-                    let version = db
-                        .get_setting("facebook.graph_api_version")?
-                        .unwrap_or_else(|| "v26.0".to_string());
-                    let client = reqwest::Client::new();
-                    let identity =
-                        crate::publisher::fetch_page_identity(&client, &version, &token).await?;
-                    let envelope = crate::crypto::encrypt_envelope(&token, &master_key)?;
-                    db.save_facebook_page(
-                        &identity.id,
-                        &identity.name,
-                        &envelope,
-                        niche_id.as_deref(),
-                        &version,
-                    )?;
-                    anyhow::Ok(identity)
-                })
+                .spawn(crate::publisher::connect::connect_token(db, master_key, niche_id, token))
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.page_task_running = false;
                 let note = match result {
-                    Ok(Ok(identity)) => format!("Connected Facebook Page \"{}\".", identity.name),
+                    Ok(Ok(done)) => format!(
+                        "Connected {}.{}",
+                        done.pages.join(", "),
+                        if done.long_lived { " These Page tokens have no expiry date." } else { "" }
+                    ),
                     Ok(Err(error)) => format!("Could not connect Page: {error:#}"),
                     Err(error) => format!("Page task failed: {error}"),
                 };
@@ -924,7 +923,7 @@ impl Render for SyndicateShell {
                                     let remove_entity = cx.entity().downgrade();
                                     let automation_entity = cx.entity().downgrade();
                                     let settings_panel = self.settings_panel.clone();
-                                    v_flex().gap_4().child(views::render_facebook_settings(
+                                    v_flex().gap_4().child(self.facebook_setup.clone()).child(views::render_facebook_settings(
                                         &self.snapshot,
                                         db_display,
                                         &self.page_token_input,
