@@ -10,7 +10,7 @@ use crate::ai::AccountPool;
 use crate::db::Database;
 use crate::crypto::MasterKeySource;
 use crate::domain::{
-    AiKeySummary, CanonicalArticle, LlmProvider, DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft,
+    AiKeySummary, CanonicalArticle, LlmProvider, FacebookPage, IngestionSource, Niche, NicheDraft,
     NicheSearchTerm, OverviewMetrics,
 };
 
@@ -99,10 +99,7 @@ impl SyndicateCore {
             niches: self.db.list_niches().unwrap_or_default(),
             sources: self.db.list_sources().unwrap_or_default(),
             search_terms: self.niches_search_terms(),
-            drafts: self
-                .db
-                .list_drafts(Some(DraftStatus::Drafted), 50)
-                .unwrap_or_default(),
+            drafts: self.db.list_review_queue(50).unwrap_or_default(),
             pages: self.db.list_facebook_pages().unwrap_or_default(),
             articles: self
                 .db

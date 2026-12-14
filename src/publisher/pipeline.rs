@@ -1,0 +1,524 @@
+//! Approved draft -> branded media -> Facebook Page post -> first-comment sources -> log.
+//!
+//! Mirrors Echosphere's publish stage (`publisher.py` + `branding.py`) for a local desktop:
+//! the source image is cached on disk, the 3-grid card is rendered with the locally
+//! installed Edge/Chrome, and the PNG is uploaded straight to the Page as multipart bytes.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use reqwest::Client;
+
+use crate::db::Database;
+use crate::domain::{DraftStatus, FacebookPage, NicheDraft, PostMode, SourceRef};
+use crate::media::{is_editorial_dimensions, parse_image_dimensions};
+use crate::publisher::facebook::{
+    compose_post_text, post_first_comment, post_text_only, post_with_image, post_with_link,
+};
+use crate::renderer::{CardRenderRequest, render_card_png};
+
+/// Failed attempts before a draft is parked in `dead_letter`.
+pub const MAX_PUBLISH_ATTEMPTS: i64 = 3;
+const MAX_SOURCE_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+const MIN_SOURCE_IMAGE_BYTES: usize = 5 * 1024;
+const MIN_SOURCE_IMAGE_PX: u32 = 200;
+
+/// What was actually posted.
+#[derive(Debug, Clone)]
+pub struct PublishOutcome {
+    pub fb_post_id: String,
+    pub page_name: String,
+    pub post_mode: PostMode,
+    pub first_comment_id: Option<String>,
+    /// Non-fatal problems, such as falling back from a branded card to a link post.
+    pub warnings: Vec<String>,
+}
+
+/// Publishes one approved draft to its niche's Facebook Page.
+pub async fn publish_draft(
+    db: &Database,
+    data_dir: &Path,
+    master_key: &str,
+    draft_id: i64,
+) -> Result<PublishOutcome> {
+    let draft = db.get_draft(draft_id)?.context("draft no longer exists")?;
+    if draft.status != DraftStatus::Approved {
+        bail!(
+            "only approved drafts can be published (this one is {})",
+            draft.status.as_str()
+        );
+    }
+    let niche = db
+        .list_niches()?
+        .into_iter()
+        .find(|n| n.id == draft.niche_id)
+        .context("the draft's niche was deleted")?;
+    let page = choose_page(db, &draft)?;
+    let (_, envelope) = db
+        .facebook_page_with_token(&page.id)?
+        .context("Facebook Page was removed")?;
+    let token = crate::crypto::decrypt_envelope(&envelope, master_key)
+        .context("could not decrypt the Page token (was the vault key changed?)")?;
+
+    let caption = compose_post_text(
+        &draft.headline,
+        &draft.body,
+        draft.social_hook.as_deref(),
+        draft.engagement_question.as_deref(),
+        &niche.source_attribution_label,
+        &draft.source_name,
+        &draft.source_url,
+        niche.first_comment_sources,
+        &niche.default_hashtags,
+        &draft.hashtags,
+        niche.max_hashtags,
+    );
+
+    if !db.claim_draft_for_publishing(draft_id)? {
+        bail!("draft is already being published");
+    }
+
+    let attempt = deliver(db, data_dir, &draft, &page, &token, &caption, &niche).await;
+    match attempt {
+        Ok(outcome) => Ok(outcome),
+        Err((mode, error)) => {
+            let message = format!("{error:#}");
+            let status = db.record_publish_failure(
+                draft_id,
+                Some(&page.id),
+                mode,
+                &caption,
+                &message,
+                MAX_PUBLISH_ATTEMPTS,
+            )?;
+            if status == DraftStatus::DeadLetter {
+                bail!("{message} (gave up after {MAX_PUBLISH_ATTEMPTS} attempts)");
+            }
+            bail!("{message} (draft kept approved for a retry)");
+        }
+    }
+}
+
+async fn deliver(
+    db: &Database,
+    data_dir: &Path,
+    draft: &NicheDraft,
+    page: &FacebookPage,
+    token: &str,
+    caption: &str,
+    niche: &crate::domain::Niche,
+) -> std::result::Result<PublishOutcome, (PostMode, anyhow::Error)> {
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| (draft.post_mode, e.into()))?;
+    let branding = db
+        .niche_branding(&niche.id)
+        .map_err(|e| (draft.post_mode, e))?;
+    let browser = db.get_setting("browser.headless_path").ok().flatten();
+    let graph = page.graph_api_version.as_str();
+    let mut warnings = Vec::new();
+
+    // Resolve the media for the requested mode, stepping down when something is missing.
+    let wants_image = matches!(
+        draft.post_mode,
+        PostMode::BrandedCard | PostMode::SourcePhoto | PostMode::Gallery
+    );
+    let source_image = if wants_image {
+        match db
+            .article_lead_image(draft.canonical_item_id)
+            .ok()
+            .flatten()
+        {
+            Some(url) => match cache_source_image(&client, data_dir, &url).await {
+                Ok(path) => Some(path),
+                Err(error) => {
+                    warnings.push(format!("source image skipped: {error:#}"));
+                    None
+                }
+            },
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    let mut mode = draft.post_mode;
+    let mut card_path: Option<PathBuf> = None;
+    if mode == PostMode::BrandedCard {
+        let output = data_dir
+            .join("media")
+            .join("cards")
+            .join(format!("draft-{}.png", draft.id));
+        let date_label = chrono::Local::now().format("%d %b %Y").to_string();
+        let source_label = format!("{} {}", niche.source_attribution_label, draft.source_name);
+        let request = CardRenderRequest {
+            headline: &draft.headline,
+            date_label: &date_label,
+            source_label: &source_label,
+            background_path: source_image.as_deref(),
+            branding: &branding,
+        };
+        match render_card_png(&request, &output, browser.as_deref()).await {
+            Ok(path) => card_path = Some(path),
+            Err(error) => {
+                warnings.push(format!("branded card not rendered: {error:#}"));
+                mode = PostMode::SourcePhoto;
+            }
+        }
+    }
+    if matches!(mode, PostMode::SourcePhoto | PostMode::Gallery) && source_image.is_none() {
+        mode = PostMode::LinkCard;
+    }
+    if mode == PostMode::LinkCard && draft.source_url.trim().is_empty() {
+        mode = PostMode::TextOnly;
+    }
+    if mode != draft.post_mode {
+        warnings.push(format!(
+            "posted as {} instead of {}",
+            mode.as_str(),
+            draft.post_mode.as_str()
+        ));
+    }
+
+    let posted = match mode {
+        PostMode::BrandedCard => {
+            let path = card_path
+                .as_deref()
+                .expect("card rendered for branded mode");
+            post_with_image(&client, graph, &page.page_id, token, caption, path).await
+        }
+        PostMode::SourcePhoto | PostMode::Gallery => {
+            let path = source_image.as_deref().expect("source image present");
+            post_with_image(&client, graph, &page.page_id, token, caption, path).await
+        }
+        PostMode::LinkCard => {
+            post_with_link(
+                &client,
+                graph,
+                &page.page_id,
+                token,
+                caption,
+                &draft.source_url,
+            )
+            .await
+        }
+        PostMode::TextOnly => post_text_only(&client, graph, &page.page_id, token, caption).await,
+    };
+    let fb_post_id = posted.map_err(|e| (mode, e))?;
+    if fb_post_id.is_empty() {
+        return Err((
+            mode,
+            anyhow::anyhow!("Facebook accepted the post but returned no id"),
+        ));
+    }
+
+    // Sources go in the first comment so the caption stays clean (Echosphere's default).
+    let mut first_comment_id = None;
+    if niche.first_comment_sources
+        && let Some(comment) = sources_comment(
+            &niche.source_attribution_label,
+            &SourceRef {
+                name: draft.source_name.clone(),
+                url: draft.source_url.clone(),
+            },
+            &draft.other_sources,
+        )
+    {
+        match post_first_comment(&client, graph, &fb_post_id, token, &comment).await {
+            Ok(id) => first_comment_id = Some(id),
+            // The post is live; a missing comment must not trigger a duplicate repost.
+            Err(error) => warnings.push(format!("source comment failed: {error:#}")),
+        }
+    }
+
+    let card_str = card_path.as_ref().map(|p| p.to_string_lossy().to_string());
+    db.record_publish_success(
+        draft.id,
+        &page.id,
+        &fb_post_id,
+        mode,
+        caption,
+        first_comment_id.as_deref(),
+        card_str.as_deref(),
+    )
+    .map_err(|e| (mode, e))?;
+
+    Ok(PublishOutcome {
+        fb_post_id,
+        page_name: page.page_name.clone(),
+        post_mode: mode,
+        first_comment_id,
+        warnings,
+    })
+}
+
+/// Picks the Page for a draft: its own assignment, else the niche's Page, else the only
+/// connected Page.
+fn choose_page(db: &Database, draft: &NicheDraft) -> Result<FacebookPage> {
+    let pages: Vec<FacebookPage> = db
+        .list_facebook_pages()?
+        .into_iter()
+        .filter(|p| p.is_active)
+        .collect();
+    if let Some(id) = draft.facebook_page_id.as_deref()
+        && let Some(page) = pages.iter().find(|p| p.id == id)
+    {
+        return Ok(page.clone());
+    }
+    if let Some(page) = pages
+        .iter()
+        .find(|p| p.niche_id.as_deref() == Some(draft.niche_id.as_str()))
+    {
+        return Ok(page.clone());
+    }
+    match pages.as_slice() {
+        [only] => Ok(only.clone()),
+        [] => bail!("connect a Facebook Page in Facebook & Settings first"),
+        _ => bail!("several Pages are connected but none is assigned to this niche"),
+    }
+}
+
+/// Builds the first-comment source block: label, then one "Outlet\nURL" block per source
+/// (Echosphere's `format_source_block`), skipping repeated URLs.
+pub fn sources_comment(label: &str, primary: &SourceRef, others: &[SourceRef]) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    let blocks: Vec<String> = std::iter::once(primary)
+        .chain(others)
+        .filter(|s| !s.url.trim().is_empty() && seen.insert(s.url.trim().to_string()))
+        .map(|s| format!("{}\n{}", display_outlet(&s.name), s.url.trim()))
+        .collect();
+    if blocks.is_empty() {
+        return None;
+    }
+    Some(format!("{}\n\n{}", label.trim(), blocks.join("\n\n")))
+}
+
+/// "prothomalo.com" -> "prothomalo"; outlet display names are kept as they are.
+fn display_outlet(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        return "Source".to_string();
+    }
+    for ext in [
+        ".com.bd", ".co.uk", ".com", ".net", ".org", ".news", ".bd", ".io",
+    ] {
+        if let Some(stripped) = name.strip_suffix(ext)
+            && !stripped.contains(' ')
+        {
+            return stripped.to_string();
+        }
+    }
+    name.to_string()
+}
+
+/// Downloads and validates an article image into `media/sources`, reusing a cached copy.
+async fn cache_source_image(client: &Client, data_dir: &Path, url: &str) -> Result<PathBuf> {
+    let parsed = url::Url::parse(url).context("invalid image URL")?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        bail!("unsupported image URL scheme");
+    }
+    let dir = data_dir.join("media").join("sources");
+    let stem = crate::crypto::sha256_hex(url);
+    for ext in ["jpg", "png", "webp", "gif"] {
+        let cached = dir.join(format!("{stem}.{ext}"));
+        if cached.exists() {
+            return Ok(cached);
+        }
+    }
+
+    let resp = client
+        .get(parsed)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .context("image download failed")?;
+    if !resp.status().is_success() {
+        bail!("image download returned HTTP {}", resp.status());
+    }
+    let bytes = resp.bytes().await.context("image download failed")?;
+    if bytes.len() > MAX_SOURCE_IMAGE_BYTES {
+        bail!("image is larger than 10 MB");
+    }
+    if bytes.len() < MIN_SOURCE_IMAGE_BYTES {
+        bail!("image is too small to be an editorial photo");
+    }
+    let dims = parse_image_dimensions(&bytes).context("not a PNG, JPEG, GIF or WebP image")?;
+    if !is_editorial_dimensions(dims, MIN_SOURCE_IMAGE_PX, MIN_SOURCE_IMAGE_PX) {
+        bail!("image is only {}x{} px", dims.width, dims.height);
+    }
+    let ext = match dims.format {
+        crate::media::ImageFormat::Png => "png",
+        crate::media::ImageFormat::Gif => "gif",
+        crate::media::ImageFormat::Webp => "webp",
+        _ => "jpg",
+    };
+    tokio::fs::create_dir_all(&dir).await?;
+    let path = dir.join(format!("{stem}.{ext}"));
+    tokio::fs::write(&path, &bytes).await?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::NewDraft;
+    use crate::test_support::fake_json_server;
+
+    #[test]
+    fn source_comment_lists_unique_outlets() {
+        let primary = SourceRef {
+            name: "prothomalo.com".into(),
+            url: "https://prothomalo.com/a".into(),
+        };
+        let others = vec![
+            SourceRef {
+                name: "The Daily Star".into(),
+                url: "https://thedailystar.net/b".into(),
+            },
+            primary.clone(),
+        ];
+        let comment = sources_comment("Sources:", &primary, &others).unwrap();
+        assert_eq!(
+            comment,
+            "Sources:\n\nprothomalo\nhttps://prothomalo.com/a\n\nThe Daily Star\nhttps://thedailystar.net/b"
+        );
+        let empty = SourceRef {
+            name: "X".into(),
+            url: " ".into(),
+        };
+        assert!(sources_comment("Sources:", &empty, &[]).is_none());
+    }
+
+    fn seed_approved_draft(db: &Database) -> i64 {
+        let niche_id = db.list_niches().unwrap()[0].id.clone();
+        db.save_canonical_item(
+            "https://news.example/story",
+            "h-story",
+            "news.example",
+            "T",
+            "T",
+            Some("Body"),
+            None,
+            None,
+            None,
+            "enriched",
+        )
+        .unwrap();
+        db.link_item_to_niche("h-story", &niche_id, "google_news")
+            .unwrap();
+        let item = db.list_draft_candidates(&niche_id, 1).unwrap().remove(0);
+        let id = db
+            .insert_draft(&NewDraft {
+                canonical_item_id: item.canonical_item_id,
+                niche_id,
+                headline: "Headline".into(),
+                body: "Body".into(),
+                social_hook: None,
+                engagement_question: None,
+                hashtags: vec!["Jobs".into()],
+            })
+            .unwrap()
+            .unwrap();
+        db.update_draft_status(id, DraftStatus::Approved, None)
+            .unwrap();
+        id
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn publishes_link_post_with_source_comment() {
+        let db = Database::open_in_memory().unwrap();
+        let (base, requests) =
+            fake_json_server(200, r#"{"id":"111_222","post_id":"111_222"}"#).await;
+        let draft_id = seed_approved_draft(&db);
+        let envelope = crate::crypto::encrypt_envelope("PAGE_TOKEN", "mk").unwrap();
+        db.save_facebook_page("111", "Jobs Page", &envelope, None, &base)
+            .unwrap();
+        // Link posts need no browser or image, so this runs anywhere.
+        db.conn_for_tests()
+            .execute("UPDATE niche_branding SET post_mode='link_card'", [])
+            .unwrap();
+        db.conn_for_tests()
+            .execute("UPDATE niche_drafts SET post_mode='link_card'", [])
+            .unwrap();
+
+        let dir = std::env::temp_dir().join(format!("syndicate-pub-{}", uuid::Uuid::new_v4()));
+        let outcome = publish_draft(&db, &dir, "mk", draft_id).await.unwrap();
+        assert_eq!(outcome.fb_post_id, "111_222");
+        assert_eq!(outcome.post_mode, PostMode::LinkCard);
+        assert!(outcome.first_comment_id.is_some());
+        assert_eq!(
+            db.get_draft(draft_id).unwrap().unwrap().status,
+            DraftStatus::Published
+        );
+
+        let seen = requests.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert!(seen[0].starts_with("POST /111/feed"));
+        assert!(seen[0].contains("access_token=PAGE_TOKEN"));
+        assert!(seen[1].starts_with("POST /111_222/comments"));
+
+        // Publishing again is refused: the draft is no longer approved.
+        assert!(publish_draft(&db, &dir, "mk", draft_id).await.is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failures_retry_then_dead_letter() {
+        let db = Database::open_in_memory().unwrap();
+        let (base, _) =
+            fake_json_server(400, r#"{"error":{"message":"Invalid token","code":190}}"#).await;
+        let draft_id = seed_approved_draft(&db);
+        let envelope = crate::crypto::encrypt_envelope("BAD", "mk").unwrap();
+        db.save_facebook_page("111", "Jobs Page", &envelope, None, &base)
+            .unwrap();
+        db.conn_for_tests()
+            .execute("UPDATE niche_drafts SET post_mode='text_only'", [])
+            .unwrap();
+        let dir = std::env::temp_dir();
+        for attempt in 1..=MAX_PUBLISH_ATTEMPTS {
+            let error = publish_draft(&db, &dir, "mk", draft_id).await.unwrap_err();
+            let draft = db.get_draft(draft_id).unwrap().unwrap();
+            if attempt < MAX_PUBLISH_ATTEMPTS {
+                assert_eq!(draft.status, DraftStatus::Approved, "{error}");
+            } else {
+                assert_eq!(draft.status, DraftStatus::DeadLetter, "{error}");
+                assert!(draft.last_error.unwrap().contains("Invalid token"));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+
+    /// Renders a real card with the locally installed Edge/Chrome; skipped when none exists.
+    #[tokio::test]
+    async fn renders_branded_card_png_with_local_browser() {
+        if crate::fetcher::find_local_chromium(None).is_none() {
+            return;
+        }
+        let db = Database::open_in_memory().unwrap();
+        let branding = db.niche_branding("niche-tech-ai").unwrap();
+        let dir = std::env::temp_dir().join(format!("syndicate-card-{}", uuid::Uuid::new_v4()));
+        let out = dir.join("card.png");
+        let request = CardRenderRequest {
+            headline: "৫ হাজার শিক্ষক নিয়োগের বিজ্ঞপ্তি প্রকাশ",
+            date_label: "14 Dec 2026",
+            source_label: "Sources: Prothom Alo",
+            background_path: None,
+            branding: &branding,
+        };
+        let path = render_card_png(&request, &out, None).await.unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let dims = parse_image_dimensions(&bytes).unwrap();
+        assert_eq!((dims.width, dims.height), (1080, 1080));
+        let _ = std::fs::copy(
+            &path,
+            std::env::temp_dir().join("syndicate-card-sample.png"),
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

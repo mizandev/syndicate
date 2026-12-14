@@ -11,3 +11,6 @@ pub mod parser;
 pub mod publisher;
 pub mod renderer;
 pub mod ui;
+
+#[cfg(test)]
+pub(crate) mod test_support;

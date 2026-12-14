@@ -201,6 +201,8 @@ pub struct NicheDraft {
     pub other_sources: Vec<SourceRef>,
     pub status: DraftStatus,
     pub created_at: String,
+    /// Last publishing error, if any.
+    pub last_error: Option<String>,
 }
 
 /// Target Facebook Page credentials & token health metadata.

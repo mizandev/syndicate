@@ -435,8 +435,6 @@ pub fn normalize_hashtags(raw: &[String], defaults: &[String], max: usize) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
 
     #[test]
     fn parses_fenced_json_with_think_block() {
@@ -493,56 +491,15 @@ mod tests {
         assert_eq!(normalize_hashtags(&many, &[], 4)[0], "tag0");
     }
 
-    /// Serves one canned OpenAI-compatible reply per connection on a local port.
+    /// Serves one canned OpenAI-compatible reply on a local port; returns its `/v1` base.
     async fn fake_llm_server(reply_content: &'static str) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    return;
-                };
-                tokio::spawn(async move {
-                    let mut buf = Vec::new();
-                    let mut chunk = [0u8; 4096];
-                    // Read headers, then the declared body length.
-                    loop {
-                        let n = socket.read(&mut chunk).await.unwrap_or(0);
-                        if n == 0 {
-                            break;
-                        }
-                        buf.extend_from_slice(&chunk[..n]);
-                        let text = String::from_utf8_lossy(&buf);
-                        if let Some(header_end) = text.find("\r\n\r\n") {
-                            let len = text[..header_end]
-                                .lines()
-                                .find_map(|l| {
-                                    l.to_ascii_lowercase()
-                                        .strip_prefix("content-length:")
-                                        .map(|v| v.trim().parse::<usize>().unwrap_or(0))
-                                })
-                                .unwrap_or(0);
-                            if buf.len() >= header_end + 4 + len {
-                                break;
-                            }
-                        }
-                    }
-                    let body = serde_json::json!({
-                        "choices": [{"message": {"role": "assistant", "content": reply_content}}],
-                        "usage": {"total_tokens": 42}
-                    })
-                    .to_string();
-                    let response = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body.len(),
-                        body
-                    );
-                    let _ = socket.write_all(response.as_bytes()).await;
-                    let _ = socket.shutdown().await;
-                });
-            }
-        });
-        format!("http://{addr}/v1")
+        let body = serde_json::json!({
+            "choices": [{"message": {"role": "assistant", "content": reply_content}}],
+            "usage": {"total_tokens": 42}
+        })
+        .to_string();
+        let (base, _) = crate::test_support::fake_json_server(200, body).await;
+        format!("{base}/v1")
     }
 
     fn seed_article(db: &Database, niche_id: &str, url: &str, content: &str) {

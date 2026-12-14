@@ -338,6 +338,8 @@ pub fn render_review_gate(
     on_select: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
     on_approve: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
     on_reject: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
+    publishing_draft: Option<i64>,
+    on_publish: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> impl IntoElement {
     let selected: Option<&NicheDraft> = selected_draft_id
@@ -387,7 +389,10 @@ pub fn render_review_gate(
                     Button::new(("draft-item", draft_id as usize))
                         .small()
                         .selected(is_selected)
-                        .label(draft.headline.clone())
+                        .label(match draft.status {
+                            DraftStatus::Drafted => draft.headline.clone(),
+                            other => format!("[{}] {}", status_badge(other), draft.headline),
+                        })
                         .on_click(move |_, window, cx| select_cb(draft_id, window, cx))
                 })),
         )
@@ -405,16 +410,33 @@ pub fn render_review_gate(
                         let id = draft.id;
                         let approve_cb = on_approve.clone();
                         let reject_cb = on_reject.clone();
+                        let publish_cb = on_publish.clone();
+                        let status = draft.status;
+                        let busy = publishing_draft.is_some();
                         this.child(div().text_lg().font_bold().child(draft.headline.clone()))
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(format!(
-                                        "{} • {} • {:?}",
-                                        draft.niche_name, draft.source_name, draft.post_mode
+                                        "{} • {} • {} • {}",
+                                        status_badge(draft.status),
+                                        draft.niche_name,
+                                        draft.source_name,
+                                        draft.post_mode.as_str()
                                     )),
                             )
+                            .when_some(draft.last_error.clone(), |this, error| {
+                                this.child(
+                                    div()
+                                        .p_2()
+                                        .rounded(cx.theme().radius)
+                                        .border_1()
+                                        .border_color(cx.theme().danger)
+                                        .text_xs()
+                                        .child(format!("Last publishing error: {error}")),
+                                )
+                            })
                             .when_some(draft.social_hook.clone(), |this, hook| {
                                 this.child(div().font_semibold().child(hook))
                             })
@@ -462,20 +484,38 @@ pub fn render_review_gate(
                             .child(
                                 h_flex()
                                     .gap_2()
-                                    .child(
-                                        Button::new("approve-draft")
-                                            .primary()
-                                            .icon(IconName::Check)
-                                            .label("Approve for Facebook")
-                                            .on_click(move |_, window, cx| approve_cb(id, window, cx)),
-                                    )
-                                    .child(
-                                        Button::new("reject-draft")
-                                            .danger()
-                                            .icon(IconName::CircleX)
-                                            .label("Reject")
-                                            .on_click(move |_, window, cx| reject_cb(id, window, cx)),
-                                    ),
+                                    .when(matches!(status, DraftStatus::Drafted | DraftStatus::DeadLetter), |row| {
+                                        row.child(
+                                            Button::new("approve-draft")
+                                                .primary()
+                                                .icon(IconName::Check)
+                                                .label(if status == DraftStatus::DeadLetter { "Re-approve" } else { "Approve for Facebook" })
+                                                .on_click(move |_, window, cx| approve_cb(id, window, cx)),
+                                        )
+                                    })
+                                    .when(matches!(status, DraftStatus::Approved | DraftStatus::Publishing), |row| {
+                                        row.child(
+                                            Button::new("publish-draft")
+                                                .primary()
+                                                .icon(IconName::Globe)
+                                                .label(if publishing_draft == Some(id) || status == DraftStatus::Publishing {
+                                                    "Publishing..."
+                                                } else {
+                                                    "Publish to Facebook Page"
+                                                })
+                                                .disabled(busy || status == DraftStatus::Publishing)
+                                                .on_click(move |_, window, cx| publish_cb(id, window, cx)),
+                                        )
+                                    })
+                                    .when(status != DraftStatus::Publishing, |row| {
+                                        row.child(
+                                            Button::new("reject-draft")
+                                                .danger()
+                                                .icon(IconName::CircleX)
+                                                .label("Reject")
+                                                .on_click(move |_, window, cx| reject_cb(id, window, cx)),
+                                        )
+                                    }),
                             )
                     }
                     None => this.child(
@@ -649,32 +689,83 @@ pub fn render_ai_providers(
     v_flex().gap_4().child(chain_panel).child(add_panel).child(keys_panel)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_facebook_settings(
     snapshot: &AppSnapshot,
     db_path: String,
+    token_input: &Entity<InputState>,
+    page_task_running: bool,
+    on_connect: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    on_check: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
+    on_remove: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> impl IntoElement {
+    let connect = on_connect.clone();
     v_flex()
         .gap_4()
         .child(
+            section_panel("Connect a Facebook Page", cx)
+                .child(Label::new("Paste a Page Access Token. Syndicate asks Facebook which Page it belongs to, then stores it encrypted and assigns it to your niche."))
+                .child(Input::new(token_input))
+                .child(
+                    Button::new("connect-fb-page")
+                        .primary()
+                        .icon(IconName::Plus)
+                        .label(if page_task_running { "Checking..." } else { "Connect Page" })
+                        .disabled(page_task_running)
+                        .on_click(move |_, window, cx| connect(window, cx)),
+                ),
+        )
+        .child(
             section_panel("Connected Facebook Pages", cx)
                 .when(snapshot.pages.is_empty(), |this| {
-                    this.child(Label::new("No Facebook Pages connected yet. Add a Page ID + Page Access Token (encrypted via AES-GCM-256)."))
+                    this.child(Label::new("No Facebook Pages connected yet."))
                 })
                 .children(snapshot.pages.iter().enumerate().map(|(ix, page)| {
+                    let check = on_check.clone();
+                    let remove = on_remove.clone();
+                    let check_id = page.id.clone();
+                    let remove_id = page.id.clone();
+                    let niche = page
+                        .niche_id
+                        .as_deref()
+                        .and_then(|id| snapshot.niches.iter().find(|n| n.id == id))
+                        .map(|n| n.name.as_str())
+                        .unwrap_or("no niche");
                     h_flex()
                         .id(("fb-page", ix))
                         .justify_between()
+                        .items_center()
                         .p_2()
                         .rounded(cx.theme().radius)
                         .border_1()
                         .border_color(cx.theme().border)
-                        .child(div().font_semibold().child(page.page_name.clone()))
                         .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(format!("{} • {}", page.graph_api_version, page.validation_status)),
+                            v_flex()
+                                .child(div().font_semibold().child(page.page_name.clone()))
+                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
+                                    "Page {} • {} • {} • token {}",
+                                    page.page_id, niche, page.graph_api_version, page.validation_status
+                                ))),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new(("check-fb-page", ix))
+                                        .small()
+                                        .label("Check Token")
+                                        .disabled(page_task_running)
+                                        .on_click(move |_, window, cx| check(check_id.clone(), window, cx)),
+                                )
+                                .child(
+                                    Button::new(("remove-fb-page", ix))
+                                        .small()
+                                        .danger()
+                                        .icon(IconName::Delete)
+                                        .label("Disconnect")
+                                        .on_click(move |_, window, cx| remove(remove_id.clone(), window, cx)),
+                                ),
                         )
                 })),
         )
@@ -685,7 +776,13 @@ pub fn render_facebook_settings(
         )
 }
 
-#[allow(dead_code)]
-fn _status_label(status: DraftStatus) -> &'static str {
-    status.as_str()
+fn status_badge(status: DraftStatus) -> &'static str {
+    match status {
+        DraftStatus::New | DraftStatus::Drafted => "Needs review",
+        DraftStatus::Approved => "Approved",
+        DraftStatus::Publishing => "Publishing",
+        DraftStatus::Published => "Published",
+        DraftStatus::Rejected => "Rejected",
+        DraftStatus::DeadLetter => "Failed",
+    }
 }

@@ -8,7 +8,8 @@ use rusqlite::{Connection, params};
 
 use crate::domain::{
     AiKeySummary, AiSecretRecord, ApiUsageRecord, CanonicalArticle, DraftCandidate, DraftStatus, FacebookPage,
-    IngestionSource, LlmProvider, LlmTaskSettings, NewDraft, Niche, NicheDraft, NicheSearchTerm,
+    IngestionSource, LlmProvider, LlmTaskSettings, NewDraft, Niche, NicheBranding, NicheDraft,
+    NicheSearchTerm,
     OverviewMetrics, PostMode, SourceRef,
 };
 
@@ -121,6 +122,12 @@ impl Database {
                 Err(error.into())
             }
         }
+    }
+
+    /// Direct connection access for tests that need to set up unusual states.
+    #[cfg(test)]
+    pub(crate) fn conn_for_tests(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().expect("sqlite mutex poisoned")
     }
 
     pub fn db_path(&self) -> Option<&Path> {
@@ -494,7 +501,7 @@ impl Database {
                     d.facebook_page_id, d.headline, d.body, d.social_hook,
                     d.engagement_question, d.hashtags, d.post_mode, d.image_paths,
                     d.rendered_card_path, COALESCE(c.source_name, 'Source'),
-                    COALESCE(c.url_origin, ''), d.status, d.created_at
+                    COALESCE(c.url_origin, ''), d.status, d.created_at, d.last_error
              FROM niche_drafts d
              LEFT JOIN niches n ON d.niche_id = n.id
              LEFT JOIN canonical_items c ON d.canonical_item_id = c.id
@@ -506,7 +513,7 @@ impl Database {
                     d.facebook_page_id, d.headline, d.body, d.social_hook,
                     d.engagement_question, d.hashtags, d.post_mode, d.image_paths,
                     d.rendered_card_path, COALESCE(c.source_name, 'Source'),
-                    COALESCE(c.url_origin, ''), d.status, d.created_at
+                    COALESCE(c.url_origin, ''), d.status, d.created_at, d.last_error
              FROM niche_drafts d
              LEFT JOIN niches n ON d.niche_id = n.id
              LEFT JOIN canonical_items c ON d.canonical_item_id = c.id
@@ -539,6 +546,7 @@ impl Database {
                 other_sources: Vec::new(),
                 status: DraftStatus::from_str_lossy(&status_raw),
                 created_at: row.get(16)?,
+                last_error: row.get(17)?,
             })
         };
 
@@ -907,6 +915,237 @@ impl Database {
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(Into::into)
+    }
+
+    /// Review Gate queue: drafts awaiting review, approved drafts waiting to publish, and
+    /// drafts whose publishing failed for good, newest first.
+    pub fn list_review_queue(&self, limit: usize) -> Result<Vec<NicheDraft>> {
+        let mut drafts = Vec::new();
+        for status in [
+            DraftStatus::Publishing,
+            DraftStatus::Approved,
+            DraftStatus::Drafted,
+            DraftStatus::DeadLetter,
+        ] {
+            drafts.extend(self.list_drafts(Some(status), limit)?);
+        }
+        Ok(drafts)
+    }
+
+    /// Loads one draft by ID.
+    pub fn get_draft(&self, draft_id: i64) -> Result<Option<NicheDraft>> {
+        Ok(self
+            .list_drafts(None, usize::MAX >> 1)?
+            .into_iter()
+            .find(|d| d.id == draft_id))
+    }
+
+    /// Lead image URL of a draft's source article, if any.
+    pub fn article_lead_image(&self, canonical_item_id: i64) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn
+            .query_row(
+                "SELECT COALESCE(NULLIF(url_img_lead, ''), NULLIF(url_img_og, ''))
+                 FROM canonical_items WHERE id = ?1",
+                params![canonical_item_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten())
+    }
+
+    /// Visual branding for a niche, falling back to schema defaults when not configured.
+    pub fn niche_branding(&self, niche_id: &str) -> Result<NicheBranding> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let found = conn
+            .query_row(
+                "SELECT post_mode, brand_text, logo_path, aspect_ratio, title_color,
+                        title_font_base_px, branding_color, second_grid_bg_color,
+                        second_grid_text_color, divider_color, third_grid_bg_color,
+                        third_grid_text_color, font_path
+                 FROM niche_branding WHERE niche_id = ?1",
+                params![niche_id],
+                |row| {
+                    Ok(NicheBranding {
+                        niche_id: niche_id.to_string(),
+                        post_mode: PostMode::from_str_lossy(&row.get::<_, String>(0)?),
+                        brand_text: row.get(1)?,
+                        logo_path: row.get(2)?,
+                        aspect_ratio: row.get(3)?,
+                        title_color: row.get(4)?,
+                        title_font_base_px: row.get::<_, i64>(5)?.max(8) as u32,
+                        branding_color: row.get(6)?,
+                        second_grid_bg_color: row.get(7)?,
+                        second_grid_text_color: row.get(8)?,
+                        divider_color: row.get(9)?,
+                        third_grid_bg_color: row.get(10)?,
+                        third_grid_text_color: row.get(11)?,
+                        font_path: row.get(12)?,
+                    })
+                },
+            )
+            .ok();
+        Ok(found.unwrap_or_else(|| NicheBranding {
+            niche_id: niche_id.to_string(),
+            post_mode: PostMode::BrandedCard,
+            brand_text: String::new(),
+            logo_path: None,
+            aspect_ratio: "1:1".into(),
+            title_color: "#facc15".into(),
+            title_font_base_px: 52,
+            branding_color: "#2563eb".into(),
+            second_grid_bg_color: "#0f172a".into(),
+            second_grid_text_color: "#f8fafc".into(),
+            divider_color: "#facc15".into(),
+            third_grid_bg_color: "#b91c1c".into(),
+            third_grid_text_color: "#ffffff".into(),
+            font_path: None,
+        }))
+    }
+
+    /// Connects (or re-connects) a Facebook Page. The token must already be encrypted.
+    pub fn save_facebook_page(
+        &self,
+        page_id: &str,
+        page_name: &str,
+        token_envelope: &str,
+        niche_id: Option<&str>,
+        graph_api_version: &str,
+    ) -> Result<String> {
+        let id = format!("fb-{page_id}");
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "INSERT INTO facebook_pages (id, niche_id, page_id, page_name, graph_api_version,
+                 token_envelope, token_type, last_validated_at, validation_status, is_active)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'page', datetime('now'), 'valid', 1)
+             ON CONFLICT(page_id) DO UPDATE SET
+                niche_id = COALESCE(excluded.niche_id, facebook_pages.niche_id),
+                page_name = excluded.page_name,
+                graph_api_version = excluded.graph_api_version,
+                token_envelope = excluded.token_envelope,
+                last_validated_at = datetime('now'),
+                validation_status = 'valid',
+                is_active = 1",
+            params![id, niche_id, page_id, page_name, graph_api_version, token_envelope],
+        )?;
+        Ok(id)
+    }
+
+    /// Removes a connected Page and its encrypted token.
+    pub fn delete_facebook_page(&self, id: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute("DELETE FROM facebook_pages WHERE id = ?1", params![id])? > 0)
+    }
+
+    /// Returns a Page plus its encrypted token envelope.
+    pub fn facebook_page_with_token(&self, id: &str) -> Result<Option<(FacebookPage, String)>> {
+        let envelope: Option<String> = {
+            let conn = self.conn.lock().expect("sqlite mutex poisoned");
+            conn.query_row(
+                "SELECT token_envelope FROM facebook_pages WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .ok()
+        };
+        let Some(envelope) = envelope else {
+            return Ok(None);
+        };
+        Ok(self
+            .list_facebook_pages()?
+            .into_iter()
+            .find(|p| p.id == id)
+            .map(|page| (page, envelope)))
+    }
+
+    /// Records the outcome of a token health check.
+    pub fn set_page_validation(&self, id: &str, status: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "UPDATE facebook_pages SET validation_status = ?1, last_validated_at = datetime('now')
+             WHERE id = ?2",
+            params![status, id],
+        )?;
+        Ok(())
+    }
+
+    /// Atomically moves an approved draft to `publishing`, so a double click cannot post
+    /// twice. Returns false when the draft is not approved.
+    pub fn claim_draft_for_publishing(&self, draft_id: i64) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute(
+            "UPDATE niche_drafts SET status = 'publishing', updated_at = datetime('now')
+             WHERE id = ?1 AND status = 'approved'",
+            params![draft_id],
+        )? > 0)
+    }
+
+    /// Records a successful Facebook delivery and marks the draft published.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_publish_success(
+        &self,
+        draft_id: i64,
+        page_row_id: &str,
+        fb_post_id: &str,
+        post_mode: PostMode,
+        caption: &str,
+        first_comment_id: Option<&str>,
+        rendered_card_path: Option<&str>,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO delivery_logs (draft_id, facebook_page_id, fb_post_id, post_mode,
+                 caption_sent, first_comment_id, delivery_status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'success')",
+            params![draft_id, page_row_id, fb_post_id, post_mode.as_str(), caption, first_comment_id],
+        )?;
+        tx.execute(
+            "UPDATE niche_drafts SET status = 'published', facebook_page_id = ?2, last_error = NULL,
+                 post_mode = ?3, rendered_card_path = COALESCE(?4, rendered_card_path),
+                 updated_at = datetime('now')
+             WHERE id = ?1",
+            params![draft_id, page_row_id, post_mode.as_str(), rendered_card_path],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Records a failed delivery. The draft returns to `approved` for a retry, or to
+    /// `dead_letter` once `max_retries` attempts have failed. Returns the new status.
+    pub fn record_publish_failure(
+        &self,
+        draft_id: i64,
+        page_row_id: Option<&str>,
+        post_mode: PostMode,
+        caption: &str,
+        error: &str,
+        max_retries: i64,
+    ) -> Result<DraftStatus> {
+        let mut conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let tx = conn.transaction()?;
+        if let Some(page) = page_row_id {
+            tx.execute(
+                "INSERT INTO delivery_logs (draft_id, facebook_page_id, post_mode, caption_sent,
+                     delivery_status, error_message)
+                 VALUES (?1, ?2, ?3, ?4, 'failed', ?5)",
+                params![draft_id, page, post_mode.as_str(), caption, error],
+            )?;
+        }
+        tx.execute(
+            "UPDATE niche_drafts SET retry_count = retry_count + 1, last_error = ?2,
+                 status = CASE WHEN retry_count + 1 >= ?3 THEN 'dead_letter' ELSE 'approved' END,
+                 updated_at = datetime('now')
+             WHERE id = ?1",
+            params![draft_id, error, max_retries],
+        )?;
+        let status: String = tx.query_row(
+            "SELECT status FROM niche_drafts WHERE id = ?1",
+            params![draft_id],
+            |row| row.get(0),
+        )?;
+        tx.commit()?;
+        Ok(DraftStatus::from_str_lossy(&status))
     }
 
     /// Lists connected Facebook Pages (without exposing raw token envelopes).

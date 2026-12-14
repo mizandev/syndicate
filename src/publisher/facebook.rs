@@ -86,6 +86,51 @@ pub fn compose_post_text(
     parts.join("\n\n")
 }
 
+/// Graph API root for a version such as `v26.0`. A full `http(s)://` base URL is used as
+/// is, which lets tests point the publisher at a local fake Graph server.
+pub fn graph_root(graph_version: &str) -> String {
+    let v = graph_version.trim().trim_end_matches('/');
+    if v.starts_with("http://") || v.starts_with("https://") {
+        v.to_string()
+    } else {
+        format!("https://graph.facebook.com/{v}")
+    }
+}
+
+/// Page identity returned by `GET /me` for a Page Access Token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageIdentity {
+    pub id: String,
+    pub name: String,
+}
+
+/// Looks up which Page a Page Access Token belongs to (`GET /me?fields=id,name`).
+/// Doubles as a token health check: an expired or revoked token returns an error.
+pub async fn fetch_page_identity(
+    client: &Client,
+    graph_version: &str,
+    page_token: &str,
+) -> Result<PageIdentity> {
+    let url = format!("{}/me", graph_root(graph_version));
+    let resp = client
+        .get(&url)
+        .timeout(Duration::from_secs(15))
+        .query(&[("fields", "id,name"), ("access_token", page_token)])
+        .send()
+        .await
+        .context("failed to reach the Facebook Graph API")?;
+    let status = resp.status();
+    let body: serde_json::Value = resp.json().await.context("invalid Graph API JSON")?;
+    if !status.is_success() {
+        let msg = body["error"]["message"].as_str().unwrap_or("unknown error");
+        bail!("Facebook rejected the token (HTTP {status}): {msg}");
+    }
+    Ok(PageIdentity {
+        id: body["id"].as_str().context("Graph /me reply missing id")?.to_string(),
+        name: body["name"].as_str().unwrap_or("Facebook Page").to_string(),
+    })
+}
+
 /// Inspects a Facebook Page Access Token via `/debug_token`.
 pub async fn validate_page_token(
     client: &Client,
@@ -94,7 +139,7 @@ pub async fn validate_page_token(
     app_id: &str,
     app_secret: &str,
 ) -> Result<TokenDebugInfo> {
-    let url = format!("https://graph.facebook.com/{graph_version}/debug_token");
+    let url = format!("{}/debug_token", graph_root(graph_version));
     let app_token = format!("{app_id}|{app_secret}");
     let resp = client
         .get(&url)
@@ -137,7 +182,7 @@ pub async fn post_text_only(
     page_token: &str,
     message: &str,
 ) -> Result<String> {
-    let url = format!("https://graph.facebook.com/{graph_version}/{page_id}/feed");
+    let url = format!("{}/{page_id}/feed", graph_root(graph_version));
     post_form_with_retry(
         client,
         &url,
@@ -155,7 +200,7 @@ pub async fn post_with_link(
     message: &str,
     link_url: &str,
 ) -> Result<String> {
-    let url = format!("https://graph.facebook.com/{graph_version}/{page_id}/feed");
+    let url = format!("{}/{page_id}/feed", graph_root(graph_version));
     post_form_with_retry(
         client,
         &url,
@@ -177,10 +222,15 @@ pub async fn post_with_image(
     message: &str,
     image_path: &Path,
 ) -> Result<String> {
-    let url = format!("https://graph.facebook.com/{graph_version}/{page_id}/photos");
+    let url = format!("{}/{page_id}/photos", graph_root(graph_version));
     let json =
         upload_photo_bytes(client, &url, page_token, Some(message), true, image_path).await?;
-    Ok(json["id"].as_str().unwrap_or_default().to_string())
+    // `post_id` is the feed story (where comments belong); `id` is the photo object.
+    Ok(json["post_id"]
+        .as_str()
+        .or_else(|| json["id"].as_str())
+        .unwrap_or_default()
+        .to_string())
 }
 
 /// Uploads multiple unpublished photos (`published=false`), then publishes a single `/feed` gallery post.
@@ -192,7 +242,7 @@ pub async fn post_gallery(
     message: &str,
     image_paths: &[&Path],
 ) -> Result<String> {
-    let photo_url = format!("https://graph.facebook.com/{graph_version}/{page_id}/photos");
+    let photo_url = format!("{}/{page_id}/photos", graph_root(graph_version));
     let mut attached = Vec::with_capacity(image_paths.len());
 
     for path in image_paths {
@@ -203,7 +253,7 @@ pub async fn post_gallery(
         attached.push(serde_json::json!({ "media_fbid": media_id }));
     }
 
-    let feed_url = format!("https://graph.facebook.com/{graph_version}/{page_id}/feed");
+    let feed_url = format!("{}/{page_id}/feed", graph_root(graph_version));
     let attached_json = serde_json::to_string(&attached)?;
     post_form_with_retry(
         client,
@@ -225,7 +275,7 @@ pub async fn post_first_comment(
     page_token: &str,
     comment_text: &str,
 ) -> Result<String> {
-    let url = format!("https://graph.facebook.com/{graph_version}/{post_id}/comments");
+    let url = format!("{}/{post_id}/comments", graph_root(graph_version));
     post_form_with_retry(
         client,
         &url,

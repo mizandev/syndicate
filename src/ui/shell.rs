@@ -32,6 +32,9 @@ pub struct SyndicateShell {
     status_note: Option<SharedString>,
     ingestion_running: bool,
     drafting_running: bool,
+    publishing_draft: Option<i64>,
+    page_token_input: Entity<InputState>,
+    page_task_running: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -56,6 +59,12 @@ impl SyndicateShell {
             InputState::new(window, cx).placeholder("Cloudflare account ID (Cloudflare only)")
         });
 
+        let page_token_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("Paste a Facebook Page Access Token (stored encrypted)")
+        });
+
         let sub = cx.subscribe_in(&query_input, window, |_, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
                 cx.notify();
@@ -77,6 +86,9 @@ impl SyndicateShell {
             status_note: None,
             ingestion_running: false,
             drafting_running: false,
+            publishing_draft: None,
+            page_token_input,
+            page_task_running: false,
             _subscriptions: vec![sub],
         }
     }
@@ -161,6 +173,153 @@ impl SyndicateShell {
                 if this.selected_draft_id.is_none() {
                     this.selected_draft_id = this.snapshot.drafts.first().map(|d| d.id);
                 }
+                this.status_note = Some(note.into());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn start_publish(&mut self, draft_id: i64, cx: &mut Context<Self>) {
+        if self.publishing_draft.is_some() {
+            return;
+        }
+        self.publishing_draft = Some(draft_id);
+        self.status_note = Some("Publishing to Facebook...".into());
+        let db = self.core.db.clone();
+        let data_dir = self.core.data_dir.clone();
+        let master_key = self.core.master_key.clone();
+        let runtime = self.core.runtime.handle().clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = runtime
+                .spawn(async move {
+                    crate::publisher::publish_draft(&db, &data_dir, &master_key, draft_id).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.publishing_draft = None;
+                let note = match result {
+                    Ok(Ok(outcome)) => {
+                        let mut note = format!(
+                            "Published to {} as a {} post (id {}).",
+                            outcome.page_name,
+                            outcome.post_mode.as_str(),
+                            outcome.fb_post_id
+                        );
+                        if !outcome.warnings.is_empty() {
+                            note.push_str(&format!(" Notes: {}", outcome.warnings.join("; ")));
+                        }
+                        note
+                    }
+                    Ok(Err(error)) => format!("Publishing failed: {error:#}"),
+                    Err(error) => format!("Publishing task failed: {error}"),
+                };
+                this.snapshot = this.core.snapshot();
+                this.status_note = Some(note.into());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Looks up the Page behind a pasted token, then stores the token encrypted.
+    fn connect_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page_task_running {
+            return;
+        }
+        let token = self.page_token_input.read(cx).value().trim().to_string();
+        if token.is_empty() {
+            self.status_note = Some("Paste a Page Access Token first.".into());
+            cx.notify();
+            return;
+        }
+        self.page_token_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.page_task_running = true;
+        self.status_note = Some("Checking the token with Facebook...".into());
+        let db = self.core.db.clone();
+        let master_key = self.core.master_key.clone();
+        let niche_id = self.snapshot.niches.first().map(|n| n.id.clone());
+        let runtime = self.core.runtime.handle().clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = runtime
+                .spawn(async move {
+                    let version = db
+                        .get_setting("facebook.graph_api_version")?
+                        .unwrap_or_else(|| "v26.0".to_string());
+                    let client = reqwest::Client::new();
+                    let identity =
+                        crate::publisher::fetch_page_identity(&client, &version, &token).await?;
+                    let envelope = crate::crypto::encrypt_envelope(&token, &master_key)?;
+                    db.save_facebook_page(
+                        &identity.id,
+                        &identity.name,
+                        &envelope,
+                        niche_id.as_deref(),
+                        &version,
+                    )?;
+                    anyhow::Ok(identity)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.page_task_running = false;
+                let note = match result {
+                    Ok(Ok(identity)) => format!("Connected Facebook Page \"{}\".", identity.name),
+                    Ok(Err(error)) => format!("Could not connect Page: {error:#}"),
+                    Err(error) => format!("Page task failed: {error}"),
+                };
+                this.snapshot = this.core.snapshot();
+                this.status_note = Some(note.into());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Re-checks a connected Page's token and records whether it still works.
+    fn check_page(&mut self, page_row_id: String, cx: &mut Context<Self>) {
+        if self.page_task_running {
+            return;
+        }
+        self.page_task_running = true;
+        let db = self.core.db.clone();
+        let master_key = self.core.master_key.clone();
+        let runtime = self.core.runtime.handle().clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = runtime
+                .spawn(async move {
+                    let (page, envelope) = db
+                        .facebook_page_with_token(&page_row_id)?
+                        .ok_or_else(|| anyhow::anyhow!("Page was removed"))?;
+                    let token = crate::crypto::decrypt_envelope(&envelope, &master_key)?;
+                    let client = reqwest::Client::new();
+                    let checked = crate::publisher::fetch_page_identity(
+                        &client,
+                        &page.graph_api_version,
+                        &token,
+                    )
+                    .await;
+                    db.set_page_validation(
+                        &page_row_id,
+                        if checked.is_ok() { "valid" } else { "invalid" },
+                    )?;
+                    anyhow::Ok((page.page_name, checked.err().map(|e| format!("{e:#}"))))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.page_task_running = false;
+                let note = match result {
+                    Ok(Ok((name, None))) => format!("Token for \"{name}\" is valid."),
+                    Ok(Ok((name, Some(error)))) => {
+                        format!("Token for \"{name}\" no longer works: {error}")
+                    }
+                    Ok(Err(error)) => format!("Could not check Page: {error:#}"),
+                    Err(error) => format!("Page task failed: {error}"),
+                };
+                this.snapshot = this.core.snapshot();
                 this.status_note = Some(note.into());
                 cx.notify();
             });
@@ -299,6 +458,7 @@ impl Render for SyndicateShell {
         let entity_open_article = entity_handle.clone();
         let entity_generate = entity_handle.clone();
         let entity_select_draft = entity_handle.clone();
+        let entity_publish = entity_handle.clone();
 
         h_flex()
             .size_full()
@@ -563,6 +723,12 @@ impl Render for SyndicateShell {
                                             });
                                         }
                                     },
+                                    self.publishing_draft,
+                                    move |id, _, cx| {
+                                        if let Some(view) = entity_publish.upgrade() {
+                                            view.update(cx, |this, cx| this.start_publish(id, cx));
+                                        }
+                                    },
                                     cx,
                                 )
                                 .into_any_element(),
@@ -622,8 +788,39 @@ impl Render for SyndicateShell {
                                     .into_any_element()
                                 }
                                 Route::FacebookSettings => {
-                                    views::render_facebook_settings(&self.snapshot, db_display, cx)
-                                        .into_any_element()
+                                    let connect_entity = cx.entity().downgrade();
+                                    let check_entity = cx.entity().downgrade();
+                                    let remove_entity = cx.entity().downgrade();
+                                    views::render_facebook_settings(
+                                        &self.snapshot,
+                                        db_display,
+                                        &self.page_token_input,
+                                        self.page_task_running,
+                                        move |window, cx| {
+                                            if let Some(view) = connect_entity.upgrade() {
+                                                view.update(cx, |this, cx| this.connect_page(window, cx));
+                                            }
+                                        },
+                                        move |id, _, cx| {
+                                            if let Some(view) = check_entity.upgrade() {
+                                                view.update(cx, |this, cx| this.check_page(id, cx));
+                                            }
+                                        },
+                                        move |id, _, cx| {
+                                            if let Some(view) = remove_entity.upgrade() {
+                                                view.update(cx, |this, cx| {
+                                                    let note = match this.core.db.delete_facebook_page(&id) {
+                                                        Ok(_) => "Facebook Page disconnected and its token deleted.".to_string(),
+                                                        Err(error) => format!("Could not remove Page: {error}"),
+                                                    };
+                                                    this.refresh_snapshot(cx);
+                                                    this.status_note = Some(note.into());
+                                                });
+                                            }
+                                        },
+                                        cx,
+                                    )
+                                    .into_any_element()
                                 }
                             }),
                     ),
