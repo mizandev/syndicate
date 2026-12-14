@@ -33,3 +33,6 @@ Thumbs.db
 # Personal editor and assistant settings (the shared ones are committed)
 .claude/settings.local.json
 .vscode/*.local.json
+
+# Developer Documentation and Notes
+docs/dev/
