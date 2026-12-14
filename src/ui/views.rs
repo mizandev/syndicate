@@ -528,22 +528,6 @@ pub fn render_review_gate(
         )
 }
 
-pub fn render_brand_studio(cx: &App) -> impl IntoElement {
-    section_panel("3-Grid Social Card Studio (Local Headless Edge/Chrome)", cx)
-        .child(Label::new(
-            "• Grid 1: Lead/Source/AI image + dark gradient scrim + bold headline",
-        ))
-        .child(Label::new(
-            "• Grid 2: Brand logo + niche mark + publication date bar",
-        ))
-        .child(Label::new(
-            "• Grid 3: Source attribution & Syndicate badge bar",
-        ))
-        .child(Label::new(
-            "• Supported ratios: 1:1 (1080×1080), 4:5 (1080×1350), 16:9 (1280×720)",
-        ))
-}
-
 /// Inputs for the "Add AI key" form on the AI Providers screen.
 pub struct AiKeyForm<'a> {
     pub provider: LlmProvider,

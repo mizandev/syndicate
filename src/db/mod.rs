@@ -1007,6 +1007,36 @@ impl Database {
         }))
     }
 
+    /// Saves a niche's visual branding (insert or update).
+    pub fn save_niche_branding(&self, b: &NicheBranding) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "INSERT INTO niche_branding (niche_id, post_mode, brand_text, logo_path, aspect_ratio,
+                 title_color, title_font_base_px, branding_color, second_grid_bg_color,
+                 second_grid_text_color, divider_color, third_grid_bg_color,
+                 third_grid_text_color, font_path, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, datetime('now'))
+             ON CONFLICT(niche_id) DO UPDATE SET post_mode=excluded.post_mode,
+                 brand_text=excluded.brand_text, logo_path=excluded.logo_path,
+                 aspect_ratio=excluded.aspect_ratio, title_color=excluded.title_color,
+                 title_font_base_px=excluded.title_font_base_px,
+                 branding_color=excluded.branding_color,
+                 second_grid_bg_color=excluded.second_grid_bg_color,
+                 second_grid_text_color=excluded.second_grid_text_color,
+                 divider_color=excluded.divider_color,
+                 third_grid_bg_color=excluded.third_grid_bg_color,
+                 third_grid_text_color=excluded.third_grid_text_color,
+                 font_path=excluded.font_path, updated_at=datetime('now')",
+            params![
+                b.niche_id, b.post_mode.as_str(), b.brand_text, b.logo_path, b.aspect_ratio,
+                b.title_color, b.title_font_base_px as i64, b.branding_color,
+                b.second_grid_bg_color, b.second_grid_text_color, b.divider_color,
+                b.third_grid_bg_color, b.third_grid_text_color, b.font_path
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Connects (or re-connects) a Facebook Page. The token must already be encrypted.
     pub fn save_facebook_page(
         &self,

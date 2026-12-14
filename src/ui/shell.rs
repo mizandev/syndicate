@@ -35,6 +35,7 @@ pub struct SyndicateShell {
     publishing_draft: Option<i64>,
     page_token_input: Entity<InputState>,
     page_task_running: bool,
+    brand_studio: Entity<crate::ui::brand::BrandStudio>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -71,6 +72,13 @@ impl SyndicateShell {
             }
         });
 
+        let brand_studio = {
+            let db = core.db.clone();
+            let data_dir = core.data_dir.clone();
+            let runtime = core.runtime.handle().clone();
+            cx.new(|cx| crate::ui::brand::BrandStudio::new(db, data_dir, runtime, window, cx))
+        };
+
         Self {
             core,
             snapshot,
@@ -89,6 +97,7 @@ impl SyndicateShell {
             publishing_draft: None,
             page_token_input,
             page_task_running: false,
+            brand_studio,
             _subscriptions: vec![sub],
         }
     }
@@ -402,7 +411,11 @@ impl SyndicateShell {
         SidebarMenuItem::new(label)
             .icon(icon)
             .active(self.route == target)
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if target == Route::BrandStudio && this.route != target {
+                    this.brand_studio
+                        .update(cx, |studio, cx| studio.reload(None, window, cx));
+                }
                 this.route = target;
                 cx.notify();
             }))
@@ -748,7 +761,7 @@ impl Render for SyndicateShell {
                                     cx,
                                 )
                                 .into_any_element(),
-                                Route::BrandStudio => views::render_brand_studio(cx).into_any_element(),
+                                Route::BrandStudio => self.brand_studio.clone().into_any_element(),
                                 Route::AiProviders => {
                                     let pick_entity = cx.entity().downgrade();
                                     let save_entity = cx.entity().downgrade();

@@ -387,6 +387,71 @@ pub async fn sync_live_posts(db: &Database, master_key: &str) -> Result<LiveSync
     Ok(report)
 }
 
+/// Renders a Brand Studio preview for `branding` using the niche's newest draft (headline
+/// and source photo) or a sample headline. Older previews for the niche are removed.
+pub async fn render_brand_preview(
+    db: &Database,
+    data_dir: &Path,
+    branding: &crate::domain::NicheBranding,
+) -> Result<PathBuf> {
+    let latest = db
+        .list_drafts(None, 200)?
+        .into_iter()
+        .find(|d| d.niche_id == branding.niche_id);
+    let niche = db.list_niches()?.into_iter().find(|n| n.id == branding.niche_id);
+    let headline = latest
+        .as_ref()
+        .map(|d| d.headline.clone())
+        .unwrap_or_else(|| match niche.as_ref().map(|n| n.target_language.as_str()) {
+            Some("bn") => "আপনার পোস্টের শিরোনাম এখানে এভাবে দেখাবে".to_string(),
+            _ => "Your post headline will appear here like this".to_string(),
+        });
+    let source = latest
+        .as_ref()
+        .map(|d| d.source_name.clone())
+        .unwrap_or_else(|| "Example News".to_string());
+    let label = niche
+        .as_ref()
+        .map(|n| n.source_attribution_label.clone())
+        .unwrap_or_else(|| "Source:".to_string());
+
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .build()?;
+    let mut background = None;
+    if let Some(draft) = &latest
+        && let Some(url) = db.article_lead_image(draft.canonical_item_id)?
+    {
+        background = cache_source_image(&client, data_dir, &url).await.ok();
+    }
+
+    let dir = data_dir.join("media").join("previews");
+    std::fs::create_dir_all(&dir)?;
+    let prefix = format!("brand-{}-", branding.niche_id);
+    for entry in std::fs::read_dir(&dir)?.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    // A fresh file name per render so the UI image cache never shows a stale preview.
+    let output = dir.join(format!("{prefix}{}.png", chrono::Utc::now().timestamp_millis()));
+    let date_label = chrono::Local::now().format("%d %b %Y").to_string();
+    let source_label = format!("{label} {source}");
+    let browser = db.get_setting("browser.headless_path")?;
+    render_card_png(
+        &CardRenderRequest {
+            headline: &headline,
+            date_label: &date_label,
+            source_label: &source_label,
+            background_path: background.as_deref(),
+            branding,
+        },
+        &output,
+        browser.as_deref(),
+    )
+    .await
+}
+
 /// Picks the Page for a draft: its own assignment, else the niche's Page, else the only
 /// connected Page.
 fn choose_page(db: &Database, draft: &NicheDraft) -> Result<FacebookPage> {
@@ -447,7 +512,7 @@ fn display_outlet(name: &str) -> String {
 }
 
 /// Downloads and validates an article image into `media/sources`, reusing a cached copy.
-async fn cache_source_image(client: &Client, data_dir: &Path, url: &str) -> Result<PathBuf> {
+pub(crate) async fn cache_source_image(client: &Client, data_dir: &Path, url: &str) -> Result<PathBuf> {
     let parsed = url::Url::parse(url).context("invalid image URL")?;
     if !matches!(parsed.scheme(), "http" | "https") {
         bail!("unsupported image URL scheme");
