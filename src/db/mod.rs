@@ -20,6 +20,14 @@ const ITEM_NICHES_SQL: &str = include_str!("../../migrations/0004_item_niches_an
 const CLOUD_FIRST_SQL: &str = include_str!("../../migrations/0005_cloud_first_provider_chain.sql");
 const FUZZY_DEDUPE_SQL: &str = include_str!("../../migrations/0006_fuzzy_dedupe.sql");
 
+/// Versioned one-time migrations, applied in order inside a transaction each.
+const VERSIONED_MIGRATIONS: &[(&str, &str)] = &[
+    ("0004_item_niches_and_drafting", ITEM_NICHES_SQL),
+    ("0005_cloud_first_provider_chain", CLOUD_FIRST_SQL),
+    ("0006_fuzzy_dedupe", FUZZY_DEDUPE_SQL),
+    ("0007_language_bridge", include_str!("../../migrations/0007_language_bridge.sql")),
+];
+
 /// Thread-safe handle to Syndicate's local SQLite database.
 pub struct Database {
     conn: Mutex<Connection>,
@@ -87,17 +95,11 @@ impl Database {
         if !default_term_migration_applied {
             Self::run_in_transaction(conn, DEFAULT_TERM_SQL)?;
         }
-        if !Self::migration_applied(conn, "0004_item_niches_and_drafting")? {
-            Self::run_in_transaction(conn, ITEM_NICHES_SQL)
-                .context("failed to apply item-niche/drafting migration")?;
-        }
-        if !Self::migration_applied(conn, "0005_cloud_first_provider_chain")? {
-            Self::run_in_transaction(conn, CLOUD_FIRST_SQL)
-                .context("failed to apply cloud-first provider chain migration")?;
-        }
-        if !Self::migration_applied(conn, "0006_fuzzy_dedupe")? {
-            Self::run_in_transaction(conn, FUZZY_DEDUPE_SQL)
-                .context("failed to apply fuzzy dedupe migration")?;
+        for (version, sql) in VERSIONED_MIGRATIONS {
+            if !Self::migration_applied(conn, version)? {
+                Self::run_in_transaction(conn, sql)
+                    .with_context(|| format!("failed to apply migration {version}"))?;
+            }
         }
         Ok(())
     }
