@@ -4,6 +4,34 @@ All notable changes to Syndicate. Dates are when the work landed locally.
 
 ## Unreleased
 
+### 2026-12-14: Multilingual search
+
+**Added**
+
+- 50 languages (was 17), about 45 of them searchable in Google News: Chinese (Simplified
+  and Traditional), Japanese, Korean, Thai, Vietnamese, Hebrew, Telugu, Malayalam, Gujarati,
+  Punjabi, Dutch, Polish, Ukrainian and most other European languages, plus more English,
+  Spanish, French, Arabic and German editions. Every edition was checked live.
+- **Also search in other languages** on each niche: each search term is translated by AI
+  into the chosen languages and searched in each language's Google News edition. Topic
+  keywords are translated too, so the on-topic check works in every language. One AI call
+  per niche covers what is missing; translations are saved and reused.
+- Each search term shows the language it is written in, guessed from its alphabet and
+  confirmed by the AI; click it to correct it.
+- `.env` development search settings: `SYNDICATE_DEV_SEARCH_TERMS` (default
+  "Job Syndicate BD"), `SYNDICATE_DEV_TOPIC_KEYWORDS`, `SYNDICATE_DEV_SEARCH_LANGUAGES`
+  and `SYNDICATE_DEV_NICHE`, applied at start-up in debug builds.
+- `cargo run --example search_languages` tries translation and search without touching
+  the library.
+
+**Changed**
+
+- A search term is searched in the language it is written in, not in every search
+  language untranslated. Niches that had several search languages switch the new option
+  on, so they keep searching them, now with translated terms.
+- A language without an edition in the niche's country uses the nearest country's
+  edition (Bangladesh uses India's English edition instead of the US one).
+
 ### 2026-12-14: On-topic check
 
 - Search Now keeps a new story only when its headline or opening mentions one of the

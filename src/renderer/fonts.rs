@@ -24,7 +24,8 @@ macro_rules! font {
 
 fn fonts_for(script: Script) -> FontPair {
     match script {
-        Script::Latin => FontPair {
+        // Never asked for: scripts without a bundled font use the system's fonts.
+        Script::Latin | Script::Other => FontPair {
             family: "Syndicate Latin",
             regular: font!("NotoSans-Regular.ttf"),
             bold: font!("NotoSans-Bold.ttf"),
@@ -110,7 +111,7 @@ pub fn is_rtl(text: &str) -> bool {
     let mut rtl = 0usize;
     let mut ltr = 0usize;
     for c in text.chars().filter(|c| c.is_alphabetic()) {
-        if crate::i18n::char_script(c) == Some(Script::Arabic) {
+        if crate::i18n::is_rtl_char(c) {
             rtl += 1;
         } else {
             ltr += 1;

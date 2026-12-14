@@ -40,6 +40,10 @@ const VERSIONED_MIGRATIONS: &[(&str, &str)] = &[
         "0010_fetch_languages",
         include_str!("../../migrations/0010_fetch_languages.sql"),
     ),
+    (
+        "0011_multilingual_search",
+        include_str!("../../migrations/0011_multilingual_search.sql"),
+    ),
 ];
 
 /// Thread-safe handle to Syndicate's local SQLite database.
@@ -222,7 +226,8 @@ impl Database {
         let mut stmt = conn.prepare(
             "SELECT id, name, slug, description, topic_keywords, target_language, tone_style,
                     default_hashtags, max_hashtags, source_attribution_label,
-                    first_comment_sources, is_active, target_country, fetch_languages
+                    first_comment_sources, is_active, target_country, fetch_languages,
+                    search_other_languages
              FROM niches
              ORDER BY name ASC",
         )?;
@@ -246,6 +251,7 @@ impl Database {
                 target_country: row.get(12)?,
                 fetch_languages: serde_json::from_str(&row.get::<_, String>(13)?)
                     .unwrap_or_default(),
+                search_other_languages: row.get::<_, i64>(14)? == 1,
             })
         })?;
 
@@ -260,8 +266,10 @@ impl Database {
         conn.execute(
             "INSERT INTO niches (id, name, slug, description, topic_keywords, target_language,
                 tone_style, default_hashtags, max_hashtags, source_attribution_label,
-                first_comment_sources, is_active, target_country, fetch_languages, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, datetime('now'))
+                first_comment_sources, is_active, target_country, fetch_languages,
+                search_other_languages, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                datetime('now'))
              ON CONFLICT(id) DO UPDATE SET name=excluded.name, slug=excluded.slug,
                 description=excluded.description, topic_keywords=excluded.topic_keywords,
                 target_language=excluded.target_language, tone_style=excluded.tone_style,
@@ -269,7 +277,9 @@ impl Database {
                 source_attribution_label=excluded.source_attribution_label,
                 first_comment_sources=excluded.first_comment_sources,
                 is_active=excluded.is_active, target_country=excluded.target_country,
-                fetch_languages=excluded.fetch_languages, updated_at=datetime('now')",
+                fetch_languages=excluded.fetch_languages,
+                search_other_languages=excluded.search_other_languages,
+                updated_at=datetime('now')",
             params![
                 niche.id,
                 niche.name,
@@ -284,7 +294,8 @@ impl Database {
                 niche.first_comment_sources as i64,
                 niche.is_active as i64,
                 niche.target_country.trim().to_uppercase(),
-                serde_json::to_string(&niche.fetch_languages)?
+                serde_json::to_string(&niche.fetch_languages)?,
+                niche.search_other_languages as i64
             ],
         )?;
         Ok(())
@@ -300,7 +311,8 @@ impl Database {
     pub fn list_search_terms(&self, niche_id: &str) -> Result<Vec<NicheSearchTerm>> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         let mut stmt = conn.prepare(
-            "SELECT id, niche_id, term, is_active, poll_interval_minutes, created_at, updated_at
+            "SELECT id, niche_id, term, is_active, poll_interval_minutes, created_at, updated_at,
+                    language, language_set_by
              FROM niche_search_terms WHERE niche_id=?1 ORDER BY id ASC",
         )?;
         let rows = stmt.query_map(params![niche_id], |row| {
@@ -312,6 +324,8 @@ impl Database {
                 poll_interval_minutes: row.get(4)?,
                 created_at: row.get(5)?,
                 updated_at: row.get(6)?,
+                language: row.get(7)?,
+                language_set_by: row.get(8)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -328,9 +342,14 @@ impl Database {
         );
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         if term.id > 0 {
+            // An edited term has its language worked out again (unless the user chose it).
             let changed = conn.execute(
-                "UPDATE niche_search_terms SET niche_id=?1, term=?2, is_active=?3,
-                 poll_interval_minutes=?4, updated_at=datetime('now') WHERE id=?5",
+                "UPDATE niche_search_terms SET niche_id=?1,
+                 language=CASE WHEN term=?2 OR language_set_by='user' THEN language ELSE NULL END,
+                 language_set_by=CASE WHEN term=?2 OR language_set_by='user'
+                     THEN language_set_by ELSE 'guess' END,
+                 term=?2, is_active=?3, poll_interval_minutes=?4, updated_at=datetime('now')
+                 WHERE id=?5",
                 params![
                     term.niche_id,
                     cleaned,
@@ -343,13 +362,23 @@ impl Database {
             Ok(term.id)
         } else {
             conn.execute(
-                "INSERT INTO niche_search_terms (niche_id, term, is_active, poll_interval_minutes)
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO niche_search_terms (niche_id, term, is_active, poll_interval_minutes,
+                    language, language_set_by)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     term.niche_id,
                     cleaned,
                     term.is_active as i64,
-                    term.poll_interval_minutes
+                    term.poll_interval_minutes,
+                    term.language
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty()),
+                    if term.language_set_by.is_empty() {
+                        crate::domain::TERM_LANGUAGE_GUESS
+                    } else {
+                        term.language_set_by.as_str()
+                    }
                 ],
             )?;
             Ok(conn.last_insert_rowid())
@@ -371,6 +400,141 @@ impl Database {
             "DELETE FROM niche_search_terms WHERE id=?1",
             params![term_id],
         )? > 0)
+    }
+
+    /// Records the language a term is written in. A language the user picked is never
+    /// replaced by a guess or the AI. Changing it drops the term's translations, which
+    /// were made from the old reading.
+    pub fn set_search_term_language(
+        &self,
+        term_id: i64,
+        language: &str,
+        set_by: &str,
+    ) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let current: Option<(Option<String>, String)> = conn
+            .query_row(
+                "SELECT language, language_set_by FROM niche_search_terms WHERE id=?1",
+                params![term_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((old, old_by)) = current else {
+            return Ok(false);
+        };
+        if old_by == crate::domain::TERM_LANGUAGE_USER
+            && set_by != crate::domain::TERM_LANGUAGE_USER
+        {
+            return Ok(false);
+        }
+        let changed = old.as_deref() != Some(language);
+        conn.execute(
+            "UPDATE niche_search_terms SET language=?1, language_set_by=?2,
+             updated_at=datetime('now') WHERE id=?3",
+            params![language, set_by, term_id],
+        )?;
+        if changed && old.is_some() {
+            conn.execute(
+                "DELETE FROM search_term_translations WHERE term_id=?1",
+                params![term_id],
+            )?;
+        }
+        Ok(true)
+    }
+
+    /// Translations of a term as (language, text), leaving out ones made from an older
+    /// wording of the term.
+    pub fn search_term_translations(&self, term_id: i64) -> Result<Vec<(String, String)>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT t.language, t.text FROM search_term_translations t
+             JOIN niche_search_terms s ON s.id = t.term_id AND s.term = t.source_term
+             WHERE t.term_id=?1 ORDER BY t.language",
+        )?;
+        let rows = stmt.query_map(params![term_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    pub fn save_search_term_translation(
+        &self,
+        term_id: i64,
+        language: &str,
+        text: &str,
+        source_term: &str,
+        provider: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "INSERT INTO search_term_translations (term_id, language, text, source_term, provider)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(term_id, language) DO UPDATE SET text=excluded.text,
+                source_term=excluded.source_term, provider=excluded.provider,
+                created_at=datetime('now')",
+            params![term_id, language, text.trim(), source_term, provider],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets a niche's term and keyword translations so the next run makes new ones.
+    pub fn clear_niche_translations(&self, niche_id: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "DELETE FROM search_term_translations WHERE term_id IN
+                (SELECT id FROM niche_search_terms WHERE niche_id=?1)",
+            params![niche_id],
+        )?;
+        conn.execute(
+            "DELETE FROM niche_keyword_translations WHERE niche_id=?1",
+            params![niche_id],
+        )?;
+        Ok(())
+    }
+
+    /// Topic keywords translated into each language, for the current keyword list only.
+    pub fn keyword_translations(
+        &self,
+        niche_id: &str,
+        keywords: &[String],
+    ) -> Result<Vec<(String, Vec<String>)>> {
+        let source = serde_json::to_string(keywords)?;
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT language, keywords FROM niche_keyword_translations
+             WHERE niche_id=?1 AND source_keywords=?2 ORDER BY language",
+        )?;
+        let rows = stmt.query_map(params![niche_id, source], |row| {
+            let json: String = row.get(1)?;
+            Ok((
+                row.get::<_, String>(0)?,
+                serde_json::from_str(&json).unwrap_or_default(),
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    pub fn save_keyword_translation(
+        &self,
+        niche_id: &str,
+        language: &str,
+        source_keywords: &[String],
+        keywords: &[String],
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "INSERT INTO niche_keyword_translations (niche_id, language, source_keywords, keywords)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(niche_id, language) DO UPDATE SET source_keywords=excluded.source_keywords,
+                keywords=excluded.keywords, created_at=datetime('now')",
+            params![
+                niche_id,
+                language,
+                serde_json::to_string(source_keywords)?,
+                serde_json::to_string(keywords)?
+            ],
+        )?;
+        Ok(())
     }
 
     /// Creates or updates an ingestion source. Returns its SQLite row ID.
@@ -1886,6 +2050,8 @@ mod tests {
             id: 0,
             niche_id: niche.id.clone(),
             term: "GPUI updates".into(),
+            language: None,
+            language_set_by: String::new(),
             is_active: true,
             poll_interval_minutes: 30,
             created_at: String::new(),
@@ -1914,11 +2080,98 @@ mod tests {
             id: 0,
             niche_id: niche.id.clone(),
             term: "   ".into(),
+            language: None,
+            language_set_by: String::new(),
             is_active: true,
             poll_interval_minutes: 30,
             created_at: String::new(),
             updated_at: String::new(),
         };
         assert!(db.save_search_term(&invalid).is_err());
+    }
+
+    #[test]
+    fn term_languages_and_translations_follow_the_term() {
+        use crate::domain::{TERM_LANGUAGE_AI, TERM_LANGUAGE_GUESS, TERM_LANGUAGE_USER};
+        let db = Database::open_in_memory().expect("open memory db");
+        let mut niche = db.list_niches().unwrap()[0].clone();
+        assert!(!niche.search_other_languages);
+        niche.search_other_languages = true;
+        niche.fetch_languages = vec!["bn".into(), "hi".into()];
+        db.save_niche(&niche).unwrap();
+        assert!(db.list_niches().unwrap()[0].search_other_languages);
+
+        let mut term = NicheSearchTerm {
+            id: 0,
+            niche_id: niche.id.clone(),
+            term: "Job Syndicate BD".into(),
+            language: Some("en".into()),
+            language_set_by: TERM_LANGUAGE_GUESS.into(),
+            is_active: true,
+            poll_interval_minutes: 30,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        term.id = db.save_search_term(&term).unwrap();
+        db.save_search_term_translation(
+            term.id,
+            "bn",
+            "চাকরি সিন্ডিকেট বাংলাদেশ",
+            &term.term,
+            Some("groq"),
+        )
+        .unwrap();
+        assert_eq!(db.search_term_translations(term.id).unwrap().len(), 1);
+
+        // The AI may correct a guess; the same language keeps the translations.
+        assert!(
+            db.set_search_term_language(term.id, "en", TERM_LANGUAGE_AI)
+                .unwrap()
+        );
+        assert_eq!(db.search_term_translations(term.id).unwrap().len(), 1);
+        // The user's choice wins, drops translations made from the old reading, and
+        // the AI can't undo it.
+        assert!(
+            db.set_search_term_language(term.id, "es", TERM_LANGUAGE_USER)
+                .unwrap()
+        );
+        assert!(db.search_term_translations(term.id).unwrap().is_empty());
+        assert!(
+            !db.set_search_term_language(term.id, "en", TERM_LANGUAGE_AI)
+                .unwrap()
+        );
+
+        // Editing the wording hides translations of the old wording.
+        db.save_search_term_translation(term.id, "bn", "চাকরি", &term.term, None)
+            .unwrap();
+        term.term = "Job circular BD".into();
+        db.save_search_term(&term).unwrap();
+        assert!(db.search_term_translations(term.id).unwrap().is_empty());
+        let saved = db
+            .list_search_terms(&niche.id)
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == term.id)
+            .unwrap();
+        assert_eq!(saved.language.as_deref(), Some("es")); // the user's choice stays
+
+        let keywords = vec!["চাকরি".to_string(), "job circular".to_string()];
+        db.save_keyword_translation(&niche.id, "hi", &keywords, &["नौकरी".to_string()])
+            .unwrap();
+        assert_eq!(
+            db.keyword_translations(&niche.id, &keywords).unwrap().len(),
+            1
+        );
+        assert!(
+            db.keyword_translations(&niche.id, &keywords[..1])
+                .unwrap()
+                .is_empty()
+        );
+        db.clear_niche_translations(&niche.id).unwrap();
+        assert!(
+            db.keyword_translations(&niche.id, &keywords)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

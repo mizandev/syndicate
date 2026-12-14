@@ -124,6 +124,10 @@ pub struct Niche {
     /// Languages to search Google News in; empty means `target_language` only.
     #[serde(default)]
     pub fetch_languages: Vec<String>,
+    /// Also search the languages in `fetch_languages`, with each term translated by AI.
+    /// Off: each term is searched only in its own language.
+    #[serde(default)]
+    pub search_other_languages: bool,
     pub tone_style: String,
     pub default_hashtags: Vec<String>,
     pub max_hashtags: usize,
@@ -237,12 +241,26 @@ pub struct OverviewMetrics {
     pub active_ai_keys: usize,
 }
 
+/// A term's language was guessed from its alphabet.
+pub const TERM_LANGUAGE_GUESS: &str = "guess";
+/// The AI said which language the term is in while translating it.
+pub const TERM_LANGUAGE_AI: &str = "ai";
+/// The user picked the language; the AI never changes it.
+pub const TERM_LANGUAGE_USER: &str = "user";
+
 /// A first-class Google News search stream owned by a niche.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NicheSearchTerm {
     pub id: i64,
     pub niche_id: String,
     pub term: String,
+    /// ISO code of the language the term is written in; `None` until worked out.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Who set `language`: [`TERM_LANGUAGE_GUESS`], [`TERM_LANGUAGE_AI`] or
+    /// [`TERM_LANGUAGE_USER`].
+    #[serde(default)]
+    pub language_set_by: String,
     pub is_active: bool,
     pub poll_interval_minutes: i64,
     pub created_at: String,

@@ -104,6 +104,9 @@ impl SyndicateCore {
         if !imported.is_empty() {
             tracing::info!(?imported, "stored development keys from .env");
         }
+        if let Some(niche) = crate::dev_env::apply_search_settings(&core.db) {
+            tracing::info!(niche, "applied .env search settings");
+        }
         crate::dev_env::connect_facebook_token(
             &core.runtime,
             core.db.clone(),

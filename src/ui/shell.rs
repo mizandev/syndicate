@@ -102,7 +102,12 @@ impl SyndicateShell {
         };
         let niche_editor = {
             let db = core.db.clone();
-            cx.new(|cx| crate::ui::niches::NicheEditor::new(db, window, cx))
+            let ai = crate::ui::niches::TermAi {
+                pool: core.ai_pool.clone(),
+                master_key: core.master_key.clone(),
+                runtime: core.runtime.handle().clone(),
+            };
+            cx.new(|cx| crate::ui::niches::NicheEditor::new(db, ai, window, cx))
         };
         let settings_panel = {
             let db = core.db.clone();
@@ -380,23 +385,29 @@ impl SyndicateShell {
         self.status_note = Some("Ingestion started. Fetching active feeds...".into());
         let db = self.core.db.clone();
         let master_key = self.core.master_key.clone();
+        let pool = self.core.ai_pool.clone();
         let lock = self.core.pipeline_lock.clone();
         let runtime = self.core.runtime.handle().clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = runtime.spawn(async move {
                 let _running = lock.lock().await;
+                // New search terms get their language and translations first.
+                let translated =
+                    crate::ai::prepare_search_terms(&db, &pool, Some(master_key.as_str()), None)
+                        .await
+                        .unwrap_or_default();
                 let report = crate::ingestion::run_ingestion_once(&db, None).await?;
                 // New outlets for already-published stories get added to the live posts.
                 let live = crate::publisher::sync_live_posts(&db, &master_key)
                     .await
                     .unwrap_or_default();
-                anyhow::Ok((report, live))
+                anyhow::Ok((report, live, translated))
             }).await;
             let _ = this.update(cx, |this, cx| {
                 this.ingestion_running = false;
                 let note = match result {
-                    Ok(Ok((report, live))) => {
+                    Ok(Ok((report, live, translated))) => {
                         let mut note = format!(
                             "Ingestion complete: {} feeds, {} items, {} saved ({} merged into existing stories), {} duplicates, {} fetch failures, {} feed errors.",
                             report.feeds_checked, report.items_seen, report.articles_saved, report.stories_merged,
@@ -404,6 +415,22 @@ impl SyndicateShell {
                         );
                         if report.off_topic_skipped > 0 {
                             note.push_str(&format!(" Skipped {} off-topic stories (no topic keyword).", report.off_topic_skipped));
+                        }
+                        if translated.translations > 0 {
+                            note.push_str(&format!(" Translated search terms into {} languages.", translated.translations));
+                        }
+                        if report.searches_untranslated > 0 {
+                            note.push_str(&format!(
+                                " Skipped {} searches in other languages: their terms aren't translated yet{}.",
+                                report.searches_untranslated,
+                                translated.last_error.as_deref().map(|e| format!(" ({e})")).unwrap_or_default()
+                            ));
+                        }
+                        if report.terms_unsearchable > 0 {
+                            note.push_str(&format!(
+                                " {} search terms are in a language Google News doesn't cover; turn on other languages for them.",
+                                report.terms_unsearchable
+                            ));
                         }
                         if report.articles_refreshed > 0 {
                             note.push_str(&format!(" Filled in {} headline-only articles.", report.articles_refreshed));

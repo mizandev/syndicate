@@ -10,23 +10,102 @@ pub use google_news::{
 
 use crate::domain::{Niche, NicheSearchTerm};
 
-/// Builds the Google News RSS streams for a niche search term: one per language the
-/// niche searches in, each using the verified edition closest to the niche's country.
-pub fn build_niche_search_urls(niche: &Niche, term: &NicheSearchTerm) -> Vec<String> {
+/// One Google News search for a term.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TermSearch {
+    /// Language searched in.
+    pub language: String,
+    /// The query: the term itself, or its translation.
+    pub query: String,
+    pub url: String,
+}
+
+/// Languages that hint at what a term is written in: the posting language, then the
+/// niche's search languages.
+pub fn search_hints(niche: &Niche) -> Vec<String> {
+    let mut hints = vec![niche.target_language.clone()];
+    hints.extend(niche.fetch_languages.iter().cloned());
+    hints
+}
+
+/// The language a term is searched in: the one recorded for it, or a guess.
+pub fn term_language(niche: &Niche, term: &NicheSearchTerm) -> String {
+    match term.language.as_deref().and_then(crate::i18n::language) {
+        Some(known) => known.code.to_string(),
+        None => {
+            let hints = search_hints(niche);
+            let hints: Vec<&str> = hints.iter().map(String::as_str).collect();
+            crate::i18n::guess_language(&term.term, &hints)
+                .0
+                .to_string()
+        }
+    }
+}
+
+/// Languages a niche's terms are translated into, or none when it searches each term
+/// only in its own language. With none picked, the posting language is used.
+pub fn other_search_languages(niche: &Niche) -> Vec<String> {
+    if !niche.search_other_languages {
+        return Vec::new();
+    }
     crate::i18n::effective_fetch_languages(&niche.fetch_languages, &niche.target_language)
-        .iter()
-        .filter_map(|code| crate::i18n::news_edition(code, &niche.target_country))
-        .map(|edition| {
-            build_google_news_url(&GoogleNewsOptions {
-                query: term.term.clone(),
+}
+
+/// Builds the Google News RSS searches for a term: in its own language, plus (when the
+/// niche searches other languages) its translation in each of those languages. Each uses
+/// the edition closest to the niche's country. A language with no translation yet is
+/// left out rather than searched with words its readers wouldn't use.
+pub fn build_niche_search_urls(
+    niche: &Niche,
+    term: &NicheSearchTerm,
+    translations: &[(String, String)],
+) -> Vec<TermSearch> {
+    let own = term_language(niche, term);
+    let mut wanted = vec![(own.clone(), term.term.clone())];
+    for language in other_search_languages(niche) {
+        if language == own {
+            continue;
+        }
+        if let Some((_, text)) = translations.iter().find(|(l, _)| *l == language) {
+            wanted.push((language, text.clone()));
+        }
+    }
+    wanted
+        .into_iter()
+        .filter_map(|(language, query)| {
+            let edition = crate::i18n::news_edition(&language, &niche.target_country)?;
+            let url = build_google_news_url(&GoogleNewsOptions {
+                query: query.clone(),
                 language: Some(edition.hl.to_string()),
                 country: Some(edition.gl.to_string()),
                 edition: Some(edition.ceid.to_string()),
                 modifiers: Default::default(),
             })
-            .url
+            .url;
+            Some(TermSearch {
+                language,
+                query,
+                url,
+            })
         })
         .collect()
+}
+
+/// Keywords a story must mention to be kept: the niche's own, plus their translations
+/// when the niche searches other languages.
+pub fn niche_keywords(db: &crate::db::Database, niche: &Niche) -> Vec<String> {
+    let mut keywords = topic_keywords(niche);
+    if niche.search_other_languages && !keywords.is_empty() {
+        let own = keywords.clone();
+        for (_, words) in db.keyword_translations(&niche.id, &own).unwrap_or_default() {
+            for word in words {
+                if word.chars().count() >= 2 && !keywords.contains(&word) {
+                    keywords.push(word);
+                }
+            }
+        }
+    }
+    keywords
 }
 
 /// Result summary for one manual or scheduled ingestion pass.
@@ -48,6 +127,13 @@ pub struct IngestionReport {
     /// Headline-only articles saved earlier that were read again and filled in.
     #[serde(default)]
     pub articles_refreshed: usize,
+    /// Searches in another language skipped because the term has no translation yet.
+    #[serde(default)]
+    pub searches_untranslated: usize,
+    /// Active terms that can't be searched: their language has no Google News edition
+    /// and nothing else is searched for them.
+    #[serde(default)]
+    pub terms_unsearchable: usize,
 }
 
 /// Runs one complete local ingestion pass over active niche search terms and optional RSS feeds.
@@ -63,18 +149,35 @@ pub async fn run_ingestion_once(
 
     // Search terms are first-class streams and inherit locale from their owning niche.
     for niche in niches.iter().filter(|n| n.is_active) {
+        let keywords = niche_keywords(db, niche);
+        let others = other_search_languages(niche);
         for term in db
             .list_search_terms(&niche.id)?
             .into_iter()
             .filter(|t| t.is_active)
         {
-            for feed_url in build_niche_search_urls(niche, &term) {
+            let translations = if others.is_empty() {
+                Vec::new()
+            } else {
+                db.search_term_translations(term.id)?
+            };
+            let searches = build_niche_search_urls(niche, &term, &translations);
+            let own = term_language(niche, &term);
+            report.searches_untranslated += others
+                .iter()
+                .filter(|l| **l != own && !searches.iter().any(|s| s.language == **l))
+                .count();
+            if searches.is_empty() {
+                report.terms_unsearchable += 1;
+            }
+            for search in searches {
                 ingest_feed(
                     db,
                     &client,
-                    &feed_url,
+                    &search.url,
                     &niche.name,
                     Some(niche),
+                    &keywords,
                     "google_news",
                     browser_override,
                     &mut report,
@@ -97,15 +200,18 @@ pub async fn run_ingestion_once(
         let Some(feed_url) = source.feed_url.as_deref() else {
             continue;
         };
+        let niche = source
+            .niche_id
+            .as_deref()
+            .and_then(|id| niches.iter().find(|n| n.id == id));
+        let keywords = niche.map(|n| niche_keywords(db, n)).unwrap_or_default();
         ingest_feed(
             db,
             &client,
             feed_url,
             &source.name,
-            source
-                .niche_id
-                .as_deref()
-                .and_then(|id| niches.iter().find(|n| n.id == id)),
+            niche,
+            &keywords,
             "rss_feed",
             browser_override,
             &mut report,
@@ -123,6 +229,7 @@ async fn ingest_feed(
     feed_url: &str,
     fallback_source: &str,
     niche: Option<&Niche>,
+    keywords: &[String],
     discovered_via: &str,
     browser_override: Option<&str>,
     report: &mut IngestionReport,
@@ -268,9 +375,7 @@ async fn ingest_feed(
 
         // Google News matches loosely (any word of the term, related stories), so a story
         // must mention one of the niche's keywords to be kept.
-        if let Some(niche) = niche
-            && !is_on_topic(niche, &title_clean, content.as_deref())
-        {
+        if niche.is_some() && !is_on_topic(keywords, &title_clean, content.as_deref()) {
             report.off_topic_skipped += 1;
             continue;
         }
@@ -354,9 +459,9 @@ pub fn topic_keywords(niche: &Niche) -> Vec<String> {
         .collect()
 }
 
-/// True when the headline or the opening of the story mentions a topic keyword.
-pub fn is_on_topic(niche: &Niche, title: &str, text: Option<&str>) -> bool {
-    let keywords = topic_keywords(niche);
+/// True when the headline or the opening of the story mentions one of `keywords`
+/// (lowercase, from [`niche_keywords`]). No keywords means every story is on topic.
+pub fn is_on_topic(keywords: &[String], title: &str, text: Option<&str>) -> bool {
     if keywords.is_empty() {
         return true;
     }
@@ -487,7 +592,7 @@ pub async fn fetch_article(
 
 #[cfg(test)]
 mod tests {
-    use crate::domain::Niche;
+    use crate::domain::{Niche, NicheSearchTerm};
 
     fn niche(keywords: &[&str]) -> Niche {
         Niche {
@@ -499,6 +604,7 @@ mod tests {
             target_language: "bn".into(),
             target_country: "BD".into(),
             fetch_languages: Vec::new(),
+            search_other_languages: false,
             tone_style: String::new(),
             default_hashtags: Vec::new(),
             max_hashtags: 0,
@@ -510,28 +616,68 @@ mod tests {
 
     #[test]
     fn keeps_only_stories_that_mention_a_keyword() {
+        let on_topic = |n: &Niche, title: &str, text: Option<&str>| {
+            super::is_on_topic(&super::topic_keywords(n), title, text)
+        };
         // Only the niche's name as a keyword: no check.
-        assert!(super::is_on_topic(
+        assert!(on_topic(
             &niche(&["BD Job Syndicate"]),
             "School summer holidays",
             None
         ));
         let jobs = niche(&["নিয়োগ", "job circular, বিসিএস"]);
-        assert!(super::is_on_topic(
-            &jobs,
-            "শিক্ষক নিয়োগ নীতিমালায় পরিবর্তন",
-            None
-        ));
-        assert!(super::is_on_topic(
-            &jobs,
-            "Update",
-            Some("The Job Circular is out")
-        ));
-        assert!(super::is_on_topic(&jobs, "৫০তম বিসিএসের ফল", None));
-        assert!(!super::is_on_topic(
+        assert!(on_topic(&jobs, "শিক্ষক নিয়োগ নীতিমালায় পরিবর্তন", None));
+        assert!(on_topic(&jobs, "Update", Some("The Job Circular is out")));
+        assert!(on_topic(&jobs, "৫০তম বিসিএসের ফল", None));
+        assert!(!on_topic(
             &jobs,
             "Summer Vacation, School",
             Some("ছুটি নিয়ে নতুন নিয়ম")
         ));
+    }
+
+    fn term(text: &str, language: Option<&str>) -> NicheSearchTerm {
+        NicheSearchTerm {
+            id: 1,
+            niche_id: "n".into(),
+            term: text.into(),
+            language: language.map(str::to_string),
+            language_set_by: String::new(),
+            is_active: true,
+            poll_interval_minutes: 30,
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn searches_a_term_in_its_own_language_unless_asked_for_more() {
+        let mut n = niche(&[]);
+        n.fetch_languages = vec!["bn".into(), "hi".into(), "en".into()];
+        let t = term("Job Syndicate BD", None);
+        let translations = vec![("bn".to_string(), "চাকরি সিন্ডিকেট বাংলাদেশ".to_string())];
+
+        // Off: English only, in the edition nearest Bangladesh.
+        let searches = super::build_niche_search_urls(&n, &t, &translations);
+        assert_eq!(searches.len(), 1);
+        assert_eq!(searches[0].language, "en");
+        assert!(
+            searches[0].url.contains("ceid=IN:en"),
+            "{}",
+            searches[0].url
+        );
+        assert!(searches[0].url.contains("q=Job"));
+
+        // On: plus the Bengali translation; Hindi waits for its translation.
+        n.search_other_languages = true;
+        let searches = super::build_niche_search_urls(&n, &t, &translations);
+        let langs: Vec<&str> = searches.iter().map(|s| s.language.as_str()).collect();
+        assert_eq!(langs, vec!["en", "bn"]);
+        assert_eq!(searches[1].query, "চাকরি সিন্ডিকেট বাংলাদেশ");
+        assert!(searches[1].url.contains("ceid=BD:bn"));
+
+        // A term in a language without an edition is only searched through translations.
+        let urdu = term("نوکری کی خبریں", Some("ur"));
+        assert!(super::build_niche_search_urls(&n, &urdu, &[]).is_empty());
     }
 }

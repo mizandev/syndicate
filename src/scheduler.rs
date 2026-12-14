@@ -166,6 +166,16 @@ async fn tick(
     let due = last_cycle.is_none_or(|last| (now - last).num_minutes() >= interval);
     if due && let Ok(_guard) = deps.pipeline_lock.try_lock() {
         *last_cycle = Some(now);
+        let translated = crate::ai::prepare_search_terms(
+            db,
+            &deps.ai_pool,
+            Some(deps.master_key.as_str()),
+            None,
+        )
+        .await?;
+        if translated.translations > 0 {
+            summary.push(format!("translated {} terms", translated.translations));
+        }
         let ingest = crate::ingestion::run_ingestion_once(db, None).await?;
         summary.push(format!(
             "ingested {} new ({} merged)",

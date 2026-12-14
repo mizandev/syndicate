@@ -1,9 +1,10 @@
 //! Niche editor: create, edit and delete niches, pick their posting and search
-//! languages, and manage each niche's Google News search terms.
+//! languages, and manage each niche's Google News search terms and their translations.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui_kit::base::{Selectable, StyledExt};
+use gpui_kit::base::{Disableable, Selectable, StyledExt};
 use gpui_kit::component::{
     ActiveTheme, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -15,11 +16,41 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::db::Database;
-use crate::domain::{Niche, NicheSearchTerm};
-use crate::i18n::{self, LANGUAGES};
+use crate::domain::{Niche, NicheSearchTerm, TERM_LANGUAGE_GUESS, TERM_LANGUAGE_USER};
+use crate::i18n::{self, COMMON_LANGUAGES, LANGUAGES, Language};
 
 /// Emitted after niches or search terms change, so the rest of the app can refresh.
 pub struct NichesChanged;
+
+/// What the editor needs to translate search terms as soon as they are added.
+#[derive(Clone)]
+pub struct TermAi {
+    pub pool: Arc<crate::ai::AccountPool>,
+    pub master_key: Arc<String>,
+    pub runtime: tokio::runtime::Handle,
+}
+
+/// The common languages, then any chosen ones further down the list, or every language
+/// when `all` is set.
+fn visible_languages(all: bool, chosen: &[String], fetchable_only: bool) -> Vec<&'static Language> {
+    LANGUAGES
+        .iter()
+        .filter(|l| !fetchable_only || i18n::can_fetch(l.code))
+        .enumerate()
+        .filter(|(ix, l)| all || *ix < COMMON_LANGUAGES || chosen.iter().any(|c| c == l.code))
+        .map(|(_, l)| l)
+        .collect()
+}
+
+/// A language's chip label: English name and native name, except for right-to-left
+/// names, which GPUI would draw reversed (it has no bidi layout).
+fn language_label(lang: &Language) -> String {
+    if lang.rtl || lang.native == lang.name {
+        lang.name.to_string()
+    } else {
+        format!("{} · {}", lang.name, lang.native)
+    }
+}
 
 /// Splits comma or newline separated text into trimmed, non-empty, unique items.
 pub fn split_list(raw: &str) -> Vec<String> {
@@ -83,8 +114,17 @@ struct Form {
 
 pub struct NicheEditor {
     db: Arc<Database>,
+    ai: TermAi,
     niches: Vec<Niche>,
     terms: Vec<NicheSearchTerm>,
+    /// Translations of each term, by term id.
+    translations: HashMap<i64, Vec<(String, String)>>,
+    /// The term whose language list is open.
+    language_picker: Option<i64>,
+    translating: bool,
+    search_other_languages: bool,
+    all_post_languages: bool,
+    all_search_languages: bool,
     /// `None` while creating a new niche.
     niche_id: Option<String>,
     target_language: String,
@@ -102,7 +142,7 @@ pub struct NicheEditor {
 impl EventEmitter<NichesChanged> for NicheEditor {}
 
 impl NicheEditor {
-    pub fn new(db: Arc<Database>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(db: Arc<Database>, ai: TermAi, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut input = |placeholder: &'static str| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
@@ -137,8 +177,15 @@ impl NicheEditor {
         .collect();
         let mut this = Self {
             db,
+            ai,
             niches: Vec::new(),
             terms: Vec::new(),
+            translations: HashMap::new(),
+            language_picker: None,
+            translating: false,
+            search_other_languages: false,
+            all_post_languages: false,
+            all_search_languages: false,
             niche_id: None,
             target_language: "en".into(),
             fetch_languages: Vec::new(),
@@ -176,6 +223,8 @@ impl NicheEditor {
         self.niche_id = Some(niche.id.clone());
         self.target_language = niche.target_language.clone();
         self.fetch_languages = niche.fetch_languages.clone();
+        self.search_other_languages = niche.search_other_languages;
+        self.language_picker = None;
         self.first_comment_sources = niche.first_comment_sources;
         self.is_active = niche.is_active;
         self.confirm_delete = false;
@@ -198,7 +247,123 @@ impl NicheEditor {
         for (input, value) in values {
             input.update(cx, |state, cx| state.set_value(value, window, cx));
         }
-        self.terms = self.db.list_search_terms(&niche.id).unwrap_or_default();
+        self.load_terms();
+        // Terms added elsewhere (or while offline) get their translations now.
+        if self.missing_translations() {
+            self.translate(false, cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether an active term of the open niche lacks a translation it should have.
+    fn missing_translations(&self) -> bool {
+        let targets = self.translation_languages();
+        self.terms.iter().filter(|t| t.is_active).any(|term| {
+            let own = term.language.as_deref().unwrap_or("");
+            let have = self.translations.get(&term.id);
+            targets
+                .iter()
+                .any(|code| code != own && !have.is_some_and(|h| h.iter().any(|(l, _)| l == code)))
+        })
+    }
+
+    /// Reads the open niche's terms and their translations again.
+    fn load_terms(&mut self) {
+        self.terms = match &self.niche_id {
+            Some(id) => self.db.list_search_terms(id).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        self.translations = self
+            .terms
+            .iter()
+            .map(|t| {
+                (
+                    t.id,
+                    self.db.search_term_translations(t.id).unwrap_or_default(),
+                )
+            })
+            .collect();
+    }
+
+    /// Works out term languages and fills in missing translations for the open niche in
+    /// the background. `fresh` forgets the saved translations first.
+    fn translate(&mut self, fresh: bool, cx: &mut Context<Self>) {
+        let Some(niche_id) = self.niche_id.clone() else {
+            return;
+        };
+        if self.translating {
+            return;
+        }
+        if fresh && let Err(error) = self.db.clear_niche_translations(&niche_id) {
+            self.note = Some(format!("Could not clear the translations: {error}").into());
+        }
+        self.translating = true;
+        cx.notify();
+        let (db, ai) = (self.db.clone(), self.ai.clone());
+        cx.spawn(async move |this, cx| {
+            let id = niche_id.clone();
+            let result = ai
+                .runtime
+                .spawn(async move {
+                    crate::ai::prepare_search_terms(
+                        &db,
+                        &ai.pool,
+                        Some(ai.master_key.as_str()),
+                        Some(&id),
+                    )
+                    .await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.translating = false;
+                if this.niche_id.as_deref() == Some(niche_id.as_str()) {
+                    this.load_terms();
+                }
+                match result {
+                    Ok(Ok(report)) if report.failed > 0 => {
+                        this.note = Some(
+                            format!(
+                                "Could not translate the search terms: {}",
+                                report.last_error.unwrap_or_default()
+                            )
+                            .into(),
+                        );
+                    }
+                    Ok(Ok(report)) if report.translations > 0 || fresh => {
+                        this.note = Some(
+                            format!(
+                                "Search terms translated ({} translations).",
+                                report.translations
+                            )
+                            .into(),
+                        );
+                    }
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) => {
+                        this.note =
+                            Some(format!("Could not translate the search terms: {error}").into())
+                    }
+                    Err(error) => this.note = Some(format!("Translation stopped: {error}").into()),
+                }
+                cx.emit(NichesChanged);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Records the language the user says a term is written in.
+    fn set_term_language(&mut self, term_id: i64, code: &str, cx: &mut Context<Self>) {
+        self.language_picker = None;
+        if let Err(error) = self
+            .db
+            .set_search_term_language(term_id, code, TERM_LANGUAGE_USER)
+        {
+            self.note = Some(format!("Could not change the language: {error}").into());
+        }
+        self.load_terms();
+        cx.emit(NichesChanged);
+        self.translate(false, cx);
         cx.notify();
     }
 
@@ -206,10 +371,13 @@ impl NicheEditor {
         self.niche_id = None;
         self.target_language = "en".into();
         self.fetch_languages = Vec::new();
+        self.search_other_languages = false;
+        self.language_picker = None;
         self.first_comment_sources = true;
         self.is_active = true;
         self.confirm_delete = false;
         self.terms.clear();
+        self.translations.clear();
         let values = [
             (&self.form.name, ""),
             (&self.form.description, ""),
@@ -264,6 +432,7 @@ impl NicheEditor {
             target_language: self.target_language.clone(),
             target_country: country,
             fetch_languages: self.fetch_languages.clone(),
+            search_other_languages: self.search_other_languages,
             tone_style: self.text(&self.form.tone, cx),
             default_hashtags: parse_hashtags(&self.text(&self.form.hashtags, cx)),
             max_hashtags,
@@ -295,6 +464,8 @@ impl NicheEditor {
                 );
                 self.reload(Some(niche.id), window, cx);
                 cx.emit(NichesChanged);
+                // Newly chosen languages get their translations now, not at the next search.
+                self.translate(false, cx);
             }
             Err(error) => {
                 self.note = Some(format!("Could not save the niche: {error}").into());
@@ -342,10 +513,16 @@ impl NicheEditor {
             cx.notify();
             return;
         }
+        let hints: Vec<&str> = std::iter::once(self.target_language.as_str())
+            .chain(self.fetch_languages.iter().map(String::as_str))
+            .collect();
+        let language = i18n::guess_language(&term, &hints).0.to_string();
         let record = NicheSearchTerm {
             id: 0,
             niche_id: niche_id.clone(),
             term,
+            language: Some(language),
+            language_set_by: TERM_LANGUAGE_GUESS.into(),
             is_active: true,
             poll_interval_minutes: 30,
             created_at: String::new(),
@@ -355,9 +532,10 @@ impl NicheEditor {
             Ok(_) => {
                 self.new_term
                     .update(cx, |state, cx| state.set_value("", window, cx));
-                self.terms = self.db.list_search_terms(&niche_id).unwrap_or_default();
+                self.load_terms();
                 self.note = Some("Search term added.".into());
                 cx.emit(NichesChanged);
+                self.translate(false, cx);
             }
             Err(error) => self.note = Some(format!("Could not add the term: {error}").into()),
         }
@@ -373,22 +551,31 @@ impl NicheEditor {
         if let Err(error) = result {
             self.note = Some(format!("Could not update the term: {error}").into());
         }
-        if let Some(id) = &self.niche_id {
-            self.terms = self.db.list_search_terms(id).unwrap_or_default();
-        }
+        self.load_terms();
         cx.emit(NichesChanged);
         cx.notify();
+    }
+
+    /// Languages the open niche's terms are translated into ("Also search in" chips, or
+    /// the posting language when none are picked). Empty when the switch is off.
+    fn translation_languages(&self) -> Vec<String> {
+        if !self.search_other_languages {
+            return Vec::new();
+        }
+        i18n::effective_fetch_languages(&self.fetch_languages, &self.target_language)
     }
 
     /// Plain-language summary of where this niche will search.
     fn search_summary(&self, cx: &App) -> String {
         let country = self.text(&self.form.country, cx);
-        let langs = i18n::effective_fetch_languages(&self.fetch_languages, &self.target_language);
+        let own = "Each term is searched in the language it is written in";
+        if !self.search_other_languages {
+            return format!("{own}, and nowhere else.");
+        }
+        let langs = self.translation_languages();
         if langs.is_empty() {
-            return format!(
-                "{} has no Google News edition. Pick at least one search language.",
-                i18n::language_name(&self.target_language)
-            );
+            return "Pick at least one language that Google News covers to translate terms into."
+                .into();
         }
         let parts: Vec<String> = langs
             .iter()
@@ -397,7 +584,7 @@ impl NicheEditor {
                     .map(|e| format!("{} ({} edition)", i18n::language_name(code), e.gl))
             })
             .collect();
-        format!("Each search term is searched in: {}.", parts.join(", "))
+        format!("{own}, and translated into {}.", parts.join(", "))
     }
 }
 
@@ -462,53 +649,79 @@ impl Render for NicheEditor {
                     })),
             );
 
-        let posting_languages =
-            h_flex()
-                .gap_1()
-                .flex_wrap()
-                .children(LANGUAGES.iter().enumerate().map(|(ix, lang)| {
-                    let code = lang.code;
-                    Button::new(("post-lang", ix))
-                        .xsmall()
-                        .selected(
-                            i18n::language(&self.target_language).map(|l| l.code) == Some(code),
-                        )
-                        // GPUI has no bidi layout, so right-to-left native names would draw reversed.
-                        .label(if lang.rtl || lang.native == lang.name {
-                            lang.name.to_string()
-                        } else {
-                            format!("{} · {}", lang.name, lang.native)
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.target_language = code.to_string();
-                            cx.notify();
-                        }))
-                }));
+        let more_toggle = |id: &'static str, all: bool| {
+            Button::new(id).xsmall().ghost().label(if all {
+                "Fewer languages"
+            } else {
+                "More languages"
+            })
+        };
+        let posting_chosen = vec![self.target_language.clone()];
+        let posting_languages = h_flex()
+            .gap_1()
+            .flex_wrap()
+            .children(
+                visible_languages(self.all_post_languages, &posting_chosen, false)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, lang)| {
+                        let code = lang.code;
+                        Button::new(("post-lang", ix))
+                            .xsmall()
+                            .selected(
+                                i18n::language(&self.target_language).map(|l| l.code) == Some(code),
+                            )
+                            .label(language_label(lang))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.target_language = code.to_string();
+                                cx.notify();
+                            }))
+                    }),
+            )
+            .child(
+                more_toggle("post-lang-more", self.all_post_languages).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.all_post_languages = !this.all_post_languages;
+                        cx.notify();
+                    },
+                )),
+            );
 
-        let fetch_languages = h_flex().gap_1().flex_wrap().children(
-            LANGUAGES
-                .iter()
-                .filter(|l| i18n::can_fetch(l.code))
-                .enumerate()
-                .map(|(ix, lang)| {
-                    let code = lang.code;
-                    let on = self.fetch_languages.iter().any(|c| c == code);
-                    Button::new(("fetch-lang", ix))
-                        .xsmall()
-                        .selected(on)
-                        .when(on, |b| b.icon(IconName::Check))
-                        .label(lang.name)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(pos) = this.fetch_languages.iter().position(|c| c == code) {
-                                this.fetch_languages.remove(pos);
-                            } else {
-                                this.fetch_languages.push(code.to_string());
-                            }
-                            cx.notify();
-                        }))
-                }),
-        );
-
+        let fetch_languages = h_flex()
+            .gap_1()
+            .flex_wrap()
+            .children(
+                visible_languages(self.all_search_languages, &self.fetch_languages, true)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, lang)| {
+                        let code = lang.code;
+                        let on = self.fetch_languages.iter().any(|c| c == code);
+                        Button::new(("fetch-lang", ix))
+                            .xsmall()
+                            .selected(on)
+                            .when(on, |b| b.icon(IconName::Check))
+                            .label(lang.name)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(pos) =
+                                    this.fetch_languages.iter().position(|c| c == code)
+                                {
+                                    this.fetch_languages.remove(pos);
+                                } else {
+                                    this.fetch_languages.push(code.to_string());
+                                }
+                                cx.notify();
+                            }))
+                    }),
+            )
+            .child(
+                more_toggle("fetch-lang-more", self.all_search_languages).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.all_search_languages = !this.all_search_languages;
+                        cx.notify();
+                    },
+                )),
+            );
         let two_col = |left: Div, right: Div| {
             h_flex()
                 .gap_3()
@@ -688,12 +901,33 @@ impl Render for NicheEditor {
         let languages = panel("Languages", cx)
             .child(label("Post in", cx))
             .child(posting_languages)
-            .child(label("Search for stories in", cx))
-            .child(fetch_languages)
+            .child(label("Search", cx))
+            .child(
+                h_flex().child(
+                    toggle(
+                        "toggle-other-languages",
+                        self.search_other_languages,
+                        "Also search in other languages",
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.search_other_languages = !this.search_other_languages;
+                        cx.notify();
+                    })),
+                ),
+            )
             .child(hint(
-                "Leave all unselected to search only in the posting language. Stories found in other languages are translated when drafted.",
+                if self.search_other_languages {
+                    "Each search term is translated by AI (Groq, Gemini or Cloudflare) into the languages below, and each translation is searched in that language's Google News edition. Topic keywords are translated too. With none picked, terms are translated into the posting language."
+                } else {
+                    "Off: each search term is searched only in the language it is written in. Turn this on to translate terms into other languages with AI and search those editions too."
+                },
                 cx,
             ))
+            .when(self.search_other_languages, |panel| {
+                panel
+                    .child(label("Translate terms into", cx))
+                    .child(fetch_languages)
+            })
             .child(
                 div()
                     .text_xs()
@@ -737,9 +971,10 @@ impl Render for NicheEditor {
                 )
             });
 
+        let translate_into = self.translation_languages();
         let terms = panel("Search Terms", cx)
             .child(hint(
-                "Each term becomes a Google News search in every language above. Quotes and OR work like in Google.",
+                "Each term is searched in the language it is written in (click the language to change it). Quotes, OR and -word work like in Google.",
                 cx,
             ))
             .child(
@@ -754,47 +989,125 @@ impl Render for NicheEditor {
                             .on_click(cx.listener(|this, _, window, cx| this.add_term(window, cx))),
                     ),
             )
+            .when(self.search_other_languages && !self.terms.is_empty(), |p| {
+                p.child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Button::new("terms-translate-again")
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::Redo)
+                                .label(if self.translating { "Translating..." } else { "Translate Again" })
+                                .disabled(self.translating)
+                                .on_click(cx.listener(|this, _, _, cx| this.translate(true, cx))),
+                        )
+
+                )
+            })
             .children(self.terms.iter().map(|term| {
                 let id = term.id;
                 let active = term.is_active;
-                h_flex()
-                    .gap_2()
+                let own = term
+                    .language
+                    .as_deref()
+                    .and_then(i18n::language)
+                    .map(|l| l.code)
+                    .unwrap_or("en");
+                let own_name = i18n::language_name(own);
+                let translations = self.translations.get(&id).cloned().unwrap_or_default();
+                let picking = self.language_picker == Some(id);
+                let mut notes: Vec<String> = Vec::new();
+                if !i18n::can_fetch(own) {
+                    notes.push(format!(
+                        "Google News has no {own_name} edition, so this term is only searched through its translations."
+                    ));
+                }
+                if active {
+                    for code in translate_into.iter().filter(|c| c.as_str() != own) {
+                        let name = i18n::language_name(code);
+                        let rtl = i18n::language(code).is_some_and(|l| l.rtl);
+                        notes.push(match translations.iter().find(|(l, _)| l == code) {
+                            // GPUI has no bidi layout, so right-to-left text would draw reversed.
+                            Some(_) if rtl => format!("{name}: translated"),
+                            Some((_, text)) => format!("{name}: {text}"),
+                            None if self.translating => format!("{name}: translating..."),
+                            None => format!("{name}: not translated yet"),
+                        });
+                    }
+                }
+                v_flex()
+                    .gap_1()
                     .px_2()
                     .py_1()
-                    .items_center()
                     .rounded(cx.theme().radius)
                     .border_1()
                     .border_color(cx.theme().border)
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .when(!active, |d| d.text_color(cx.theme().muted_foreground))
-                            .child(if active {
-                                term.term.clone()
-                            } else {
-                                format!("{} (paused)", term.term)
-                            }),
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .when(!active, |d| d.text_color(cx.theme().muted_foreground))
+                                    .child(if active {
+                                        term.term.clone()
+                                    } else {
+                                        format!("{} (paused)", term.term)
+                                    }),
+                            )
+                            .child(
+                                Button::new(("term-language", id as usize))
+                                    .xsmall()
+                                    .ghost()
+                                    .selected(picking)
+                                    .label(own_name)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.language_picker =
+                                            if picking { None } else { Some(id) };
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new(("term-toggle", id as usize))
+                                    .xsmall()
+                                    .ghost()
+                                    .label(if active { "Pause" } else { "Resume" })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.update_term(id, false, !active, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new(("term-remove", id as usize))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(IconName::Delete)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.update_term(id, true, false, cx)
+                                    })),
+                            ),
                     )
-                    .child(
-                        Button::new(("term-toggle", id as usize))
-                            .xsmall()
-                            .ghost()
-                            .label(if active { "Pause" } else { "Resume" })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.update_term(id, false, !active, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new(("term-remove", id as usize))
-                            .xsmall()
-                            .ghost()
-                            .icon(IconName::Delete)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.update_term(id, true, false, cx)
-                            })),
-                    )
+                    .when(picking, |row| {
+                        row.child(hint("Which language is this term written in?", cx)).child(
+                            h_flex().gap_1().flex_wrap().children(LANGUAGES.iter().enumerate().map(
+                                |(ix, lang)| {
+                                    let code = lang.code;
+                                    Button::new(("term-language-pick", ix))
+                                        .xsmall()
+                                        .selected(code == own)
+                                        .label(lang.name)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.set_term_language(id, code, cx)
+                                        }))
+                                },
+                            )),
+                        )
+                    })
+                    .children(notes.into_iter().map(|n| hint(n, cx)))
             }))
             .when(editing && self.terms.is_empty(), |p| {
                 p.child(hint("No search terms yet, so this niche won't find stories.", cx))

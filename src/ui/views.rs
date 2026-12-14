@@ -301,14 +301,16 @@ where
                         .iter()
                         .find(|p| p.niche_id.as_deref() == Some(niche.id.as_str()) && p.is_active)
                         .map(|p| p.page_name.clone());
-                    let searches = crate::i18n::effective_fetch_languages(
-                        &niche.fetch_languages,
-                        &niche.target_language,
-                    )
-                    .iter()
-                    .map(|c| crate::i18n::language_name(c))
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                    let others = crate::ingestion::other_search_languages(niche)
+                        .iter()
+                        .map(|c| crate::i18n::language_name(c))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let searches = if others.is_empty() {
+                        "each term's own language".to_string()
+                    } else {
+                        format!("each term's own language + {others}")
+                    };
                     h_flex()
                         .id(("overview-niche", ix))
                         .gap_3()
@@ -333,7 +335,7 @@ where
                                         .child(format!(
                                             "Posts in {} • searches in {} • {}",
                                             crate::i18n::language_name(&niche.target_language),
-                                            if searches.is_empty() { "nothing yet".to_string() } else { searches },
+                                            searches,
                                             match terms_for(&niche.id) {
                                                 1 => "1 search term".to_string(),
                                                 n => format!("{n} search terms"),
@@ -504,7 +506,7 @@ pub fn render_niches_and_feeds(
                                 .min_w_0()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Searches Google News for every active term, in each niche's languages, plus any RSS feeds, then saves new articles locally. The scheduler also does this automatically."),
+                                .child("Searches Google News for every active term in the language it is written in (and its translations, for niches that search other languages), plus any RSS feeds, then saves new articles locally. The scheduler also does this automatically."),
                         )
                         .child(div().flex_shrink_0().child(
                             Button::new("run-ingestion-once")

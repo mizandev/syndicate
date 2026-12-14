@@ -22,7 +22,7 @@ use crate::domain::{
 };
 
 const REWRITE_TASK: &str = "rewrite";
-const TRANSLATE_TASK: &str = "translate";
+pub(crate) const TRANSLATE_TASK: &str = "translate";
 /// Echosphere's English bridge prompt (`TRANSLATE_EN_PROMPT`).
 const TRANSLATE_EN_PROMPT: &str = "Translate the following text into natural, conversational English. \
 Preserve all facts and details. Output only the translated text, nothing else.\n\n\
@@ -183,7 +183,7 @@ pub async fn run_drafting_once(
     Ok(report)
 }
 
-fn default_translate_settings() -> LlmTaskSettings {
+pub(crate) fn default_translate_settings() -> LlmTaskSettings {
     LlmTaskSettings {
         task: TRANSLATE_TASK.to_string(),
         chain: Vec::new(),
@@ -232,12 +232,12 @@ pub fn effective_chain(configured: &[(LlmProvider, String)]) -> Vec<(LlmProvider
 }
 
 /// Everything a provider-chain call needs besides the prompt.
-struct ChainContext<'a> {
-    client: &'a Client,
-    db: &'a Database,
-    pool: &'a AccountPool,
-    accounts: &'a [ProviderAccount],
-    niche_id: &'a str,
+pub(crate) struct ChainContext<'a> {
+    pub(crate) client: &'a Client,
+    pub(crate) db: &'a Database,
+    pub(crate) pool: &'a AccountPool,
+    pub(crate) accounts: &'a [ProviderAccount],
+    pub(crate) niche_id: &'a str,
 }
 
 /// Drafts one article. Bengali sources for a Bengali niche first go through Echosphere's
@@ -358,7 +358,7 @@ fn parse_plain_text(reply: &str) -> std::result::Result<String, String> {
 /// Tries every ready account of every provider in `settings.chain`, in order, until
 /// `parse` accepts a reply. Every attempt is logged to `api_usage`; HTTP 429s put the
 /// account on cooldown. Returns the last error when everything failed.
-async fn run_chain<T>(
+pub(crate) async fn run_chain<T>(
     ctx: &ChainContext<'_>,
     settings: &LlmTaskSettings,
     messages: &[ChatMessage],
@@ -525,7 +525,7 @@ pub fn parse_draft_response(content: &str) -> std::result::Result<ParsedDraft, S
     })
 }
 
-fn extract_json_object(content: &str) -> Option<&str> {
+pub(crate) fn extract_json_object(content: &str) -> Option<&str> {
     // Reasoning models served through Ollama may prepend a <think>...</think> block.
     let content = match content.rfind("</think>") {
         Some(end) => &content[end + "</think>".len()..],

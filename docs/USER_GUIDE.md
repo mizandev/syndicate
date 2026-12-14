@@ -80,19 +80,42 @@ A niche is one topic you publish about, usually one Facebook Page. Open **Niches
 
 **Languages**
 
-- **Post in:** the language your posts are written in.
-- **Search for stories in:** one or more languages to search Google News in. Leave them all
-  off to search only in the posting language. Stories found in another language are
-  translated when drafted.
+- **Post in:** the language your posts are written in. The most used languages are shown;
+  **More languages** lists all 50.
+- **Also search in other languages:** off by default. Off, each search term is searched only
+  in the language it is written in. On, each term is translated by AI (Groq, Gemini or
+  Cloudflare, so you need one of their free keys) into the languages you pick under
+  **Translate terms into**, and each translation is searched in that language's Google
+  News edition. Pick none to translate into the posting language. The topic keywords are
+  translated too, so the on-topic check works for stories in every language. Stories
+  found in another language are translated when drafted.
 
-The line under the pickers says exactly where each search term will be searched, for
-example "Bengali (BD edition), English (US edition)". Urdu and Nepali have no Google News
-edition, so choose another search language for those niches.
+The line under the pickers says exactly where terms are searched, for example "translated
+into Bengali (BD edition), Hindi (IN edition)". Each language uses the Google News edition
+of your country, or of the nearest country that has one (a Bangladesh niche searching
+English uses the India edition). About 45 languages have an edition, including Chinese,
+Japanese, Korean, Thai, Vietnamese, Arabic, Hebrew, most Indian and European languages.
+Urdu, Nepali, Persian, Kannada, Swahili, Filipino and Danish have none: they can be posting
+languages, but a term written in them is only searched through its translations.
 
 **Search Terms**
 
-Each term is searched separately, in every language of the niche. Google search syntax
-works: `"job circular"`, `OR`, `-exclude`, `site:example.com`.
+Each term is searched separately. Google search syntax works: `"job circular"`, `OR`,
+`-exclude`, `site:example.com`; translations keep it.
+
+- The button next to a term shows the language it is written in. Syndicate guesses it from
+  the alphabet and asks the AI when several languages share the alphabet (English and
+  Spanish, Hindi and Marathi). If it is wrong, click it and pick the right one; your choice
+  is kept.
+- With other languages on, each term's translations are listed under it. A term is
+  translated once, when you add it or save new languages, and the translations are reused
+  on every search. **Translate Again** makes new ones, for example after editing the
+  description. A language that shows "not translated yet" is skipped until an AI key works.
+
+<p align="center">
+  <img src="screenshots/niches-languages.png" width="760" alt="Languages panel with Also search in other languages on" />
+  <img src="screenshots/niches.png" width="760" alt="Search terms with their language and translations" />
+</p>
 
 Click **Save Niche** (or **Create Niche**) when done. Use **New Niche** for another topic.
 
@@ -207,10 +230,12 @@ instead of `vault.key`, or `SYNDICATE_DATA_DIR` to keep data in another folder.
 | Problem | What to do |
 | --- | --- |
 | Search finds nothing | Check the niche is **Active**, has active search terms, and that the language line under **Languages** lists at least one edition. Try a broader term. |
+| Stories in other languages don't show up | Turn on **Also search in other languages**, check the term's translations under it, and add an AI key if they say "not translated yet". The status bar after Search Now says how many searches were skipped. |
+| A term is searched in the wrong language | Click the language button next to the term and pick the right one. |
 | Write Drafts does nothing | Add an AI key, or wait: all keys may be resting after a rate limit. The AI Providers screen shows each key's state. |
 | Drafts are in the wrong language | Check **Post in** on the niche. |
 | "No local Microsoft Edge or Google Chrome" | Install Edge or Chrome, or set **Browser for cards** in Settings to the browser's `.exe`. |
-| Card text shows boxes | Syndicate bundles fonts for Latin, Bengali, Devanagari, Arabic and Tamil scripts. For other scripts (for example Chinese), pick a Google Font that covers them, such as Noto Sans SC, in Brand Studio > Card Font. |
+| Card text shows boxes | Syndicate bundles fonts for Latin, Greek, Cyrillic, Bengali, Devanagari, Arabic and Tamil. Other scripts (Chinese, Japanese, Korean, Thai, Hebrew, Telugu and others) use the fonts Windows has; if one shows boxes, pick a Google Font that covers it, such as Noto Sans SC, in Brand Studio > Card Font. |
 | Publishing fails with error 190 | The Page token is invalid or expired. Get a new one (section 4) and connect again. |
 | Publishing fails with error 200 or 10 | The token is missing a permission. Generate it again with all four permissions in section 4. |
 | Nothing posts automatically | Automation must be on, Syndicate must be running, the time must be inside **Posting hours**, the daily cap not reached, and drafts must be **Approved**. The Overview shows the last automatic run. |
