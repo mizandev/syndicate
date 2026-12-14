@@ -1,4 +1,5 @@
 pub mod drafting;
+pub mod key_check;
 pub mod language;
 pub mod pool;
 pub mod prompts;

@@ -691,7 +691,7 @@ pub fn render_ai_providers(
 
     let pick = on_pick_provider.clone();
     let save = on_save_key.clone();
-    let add_panel = section_panel("Add Free-Tier API Key", cx)
+    let add_panel = section_panel("Or Paste a Key by Hand", cx)
         .child(
             h_flex().gap_2().children(
                 [LlmProvider::Groq, LlmProvider::Gemini, LlmProvider::Cloudflare]
@@ -709,7 +709,7 @@ pub fn render_ai_providers(
         .child(note_text(match form.provider {
             LlmProvider::Groq => "Free key: sign in at console.groq.com, open API Keys, create a key.",
             LlmProvider::Gemini => "Free key: sign in at aistudio.google.com with a Google account, click Get API key.",
-            LlmProvider::Cloudflare => "Free tier: in the Cloudflare dashboard, create an API token with Workers AI access, and copy your Account ID.",
+            LlmProvider::Cloudflare => "Free tier: in the Cloudflare dashboard, create an API token from the Workers AI template. Leave Account ID empty and Syndicate looks it up.",
             _ => "",
         }, cx))
         .child(

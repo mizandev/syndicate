@@ -37,6 +37,7 @@ pub struct SyndicateShell {
     brand_studio: Entity<crate::ui::brand::BrandStudio>,
     niche_editor: Entity<crate::ui::niches::NicheEditor>,
     settings_panel: Entity<crate::ui::settings::SettingsPanel>,
+    key_setup: Entity<crate::ui::key_setup::KeySetup>,
     draft_editor: Entity<crate::ui::draft_editor::DraftEditor>,
     article_query: Entity<InputState>,
     article_page: usize,
@@ -66,7 +67,7 @@ impl SyndicateShell {
                 .placeholder("Paste API key (stored encrypted)")
         });
         let key_account_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Cloudflare account ID (Cloudflare only)")
+            InputState::new(window, cx).placeholder("Cloudflare account ID (optional, looked up for you)")
         });
 
         let page_token_input = cx.new(|cx| {
@@ -127,6 +128,15 @@ impl SyndicateShell {
                 DraftEvent::Saved => this.refresh_snapshot(cx),
             }
         });
+        let key_setup = {
+            let (db, master_key, runtime) =
+                (core.db.clone(), core.master_key.clone(), core.runtime.handle().clone());
+            cx.new(|_| crate::ui::key_setup::KeySetup::new(db, master_key, runtime))
+        };
+        let key_sub = cx.subscribe(
+            &key_setup,
+            |this, _, _: &crate::ui::key_setup::KeySaved, cx| this.refresh_snapshot(cx),
+        );
         let settings_sub = cx.subscribe(
             &settings_panel,
             |this, _, _: &crate::ui::settings::SettingsSaved, cx| this.refresh_snapshot(cx),
@@ -156,10 +166,11 @@ impl SyndicateShell {
             brand_studio,
             niche_editor,
             settings_panel,
+            key_setup,
             draft_editor,
             article_query,
             article_page: 0,
-            _subscriptions: vec![sub, niches_sub, settings_sub, draft_sub],
+            _subscriptions: vec![sub, niches_sub, settings_sub, draft_sub, key_sub],
         }
     }
 
@@ -454,8 +465,38 @@ impl SyndicateShell {
             return;
         }
         if provider == LlmProvider::Cloudflare && account_id.is_empty() {
-            self.status_note = Some("Cloudflare keys need the account ID too.".into());
+            // Ask Cloudflare which account the token belongs to instead of making the
+            // person look it up.
+            self.status_note = Some("Looking up your Cloudflare account...".into());
             cx.notify();
+            let runtime = self.core.runtime.handle().clone();
+            let token = api_key.clone();
+            let account_input = self.key_account_input.clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let result = runtime
+                    .spawn(async move { crate::ai::key_check::verify(LlmProvider::Cloudflare, &token).await })
+                    .await;
+                let _ = this.update_in(cx, |this, window, cx| match result {
+                    Ok(Ok(verified)) if verified.account_id.is_some() => {
+                        let id = verified.account_id.unwrap_or_default();
+                        account_input.update(cx, |state, cx| state.set_value(id, window, cx));
+                        this.save_ai_key(window, cx);
+                    }
+                    Ok(Ok(_)) => {
+                        this.status_note = Some("Cloudflare accepted the token but did not name an account. Paste the account ID from the dashboard.".into());
+                        cx.notify();
+                    }
+                    Ok(Err(e)) => {
+                        this.status_note = Some(format!("{e:#}").into());
+                        cx.notify();
+                    }
+                    Err(e) => {
+                        this.status_note = Some(format!("Could not check the token: {e}").into());
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
             return;
         }
         let label = if name.is_empty() {
@@ -824,7 +865,7 @@ impl Render for SyndicateShell {
                                     let save_entity = cx.entity().downgrade();
                                     let toggle_entity = cx.entity().downgrade();
                                     let delete_entity = cx.entity().downgrade();
-                                    views::render_ai_providers(
+                                    let providers = views::render_ai_providers(
                                         &self.snapshot,
                                         views::AiKeyForm {
                                             provider: self.new_key_provider,
@@ -870,8 +911,12 @@ impl Render for SyndicateShell {
                                             }
                                         },
                                         cx,
-                                    )
-                                    .into_any_element()
+                                    );
+                                    v_flex()
+                                        .gap_4()
+                                        .child(self.key_setup.clone())
+                                        .child(providers)
+                                        .into_any_element()
                                 }
                                 Route::FacebookSettings => {
                                     let connect_entity = cx.entity().downgrade();
