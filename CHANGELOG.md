@@ -4,6 +4,20 @@ All notable changes to Syndicate. Dates are when the work landed locally.
 
 ## Unreleased
 
+### 2026-12-14: Article library
+
+**Changed**
+
+- Story photos are shown: a thumbnail on each card and a large photo in the reader. Photos
+  are saved once under `media/articles` in the data folder.
+- Articles open inside their own card (click anywhere on it) instead of at the top of the
+  list. Dates show in your time zone.
+- The reader keeps subheadings, list items, quotes and line breaks inside paragraphs.
+- Opening a headline-only or older one-block article reads the page again; **Read Again**
+  does it by hand.
+- Search Now no longer downloads articles it already has in full, fills in headline-only
+  ones it meets again, and retries Google News link lookups once.
+
 ### 2026-12-14: Less typing, one-click keys, guided Facebook setup
 
 **Added**

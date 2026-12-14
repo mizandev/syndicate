@@ -42,6 +42,15 @@ pub struct SyndicateShell {
     draft_editor: Entity<crate::ui::draft_editor::DraftEditor>,
     article_query: Entity<InputState>,
     article_page: usize,
+    /// Article photo URL -> its copy on this PC.
+    article_images: std::collections::HashMap<String, std::path::PathBuf>,
+    /// Photo URLs that could not be fetched this session (not retried).
+    failed_images: std::collections::HashSet<String>,
+    images_loading: bool,
+    rereading_article: Option<i64>,
+    /// Articles already read again this session, so a short one-paragraph story is not
+    /// fetched on every open.
+    reread_done: std::collections::HashSet<i64>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -181,6 +190,11 @@ impl SyndicateShell {
             draft_editor,
             article_query,
             article_page: 0,
+            article_images: Default::default(),
+            failed_images: Default::default(),
+            images_loading: false,
+            rereading_article: None,
+            reread_done: Default::default(),
             _subscriptions: vec![sub, niches_sub, settings_sub, draft_sub, key_sub, fb_sub],
         }
     }
@@ -223,6 +237,119 @@ impl SyndicateShell {
         self.refresh_snapshot(cx);
     }
 
+    /// Fetches the photos of the article page on screen that are not on this PC yet.
+    fn load_page_images(&mut self, cx: &mut Context<Self>) {
+        if self.images_loading {
+            return;
+        }
+        let query = self.article_query.read(cx).value().to_string();
+        let (visible, ..) = views::visible_articles(&self.snapshot, &query, self.article_page);
+        let data_dir = self.core.data_dir.clone();
+        let mut wanted = Vec::new();
+        for url in visible.iter().filter_map(|a| a.image_url.clone()) {
+            if self.article_images.contains_key(&url) || self.failed_images.contains(&url) {
+                continue;
+            }
+            match crate::media::cache::cached_article_image(&data_dir, &url) {
+                Some(path) => {
+                    self.article_images.insert(url, path);
+                }
+                None => wanted.push(url),
+            }
+        }
+        if wanted.is_empty() {
+            return;
+        }
+        self.images_loading = true;
+        let runtime = self.core.runtime.handle().clone();
+        cx.spawn(async move |this, cx| {
+            let results = runtime
+                .spawn(async move {
+                    let client = reqwest::Client::new();
+                    let mut set = tokio::task::JoinSet::new();
+                    for url in wanted {
+                        let (client, data_dir) = (client.clone(), data_dir.clone());
+                        set.spawn(async move {
+                            let got = crate::media::cache::fetch_article_image(&client, &data_dir, &url).await;
+                            (url, got.ok())
+                        });
+                    }
+                    let mut out = Vec::new();
+                    while let Some(Ok(item)) = set.join_next().await {
+                        out.push(item);
+                    }
+                    out
+                })
+                .await
+                .unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.images_loading = false;
+                for (url, path) in results {
+                    match path {
+                        Some(path) => {
+                            this.article_images.insert(url, path);
+                        }
+                        None => {
+                            this.failed_images.insert(url);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Opens or closes an article. Headline-only and old one-block articles are read
+    /// again when opened.
+    fn toggle_article(&mut self, article_id: i64, cx: &mut Context<Self>) {
+        if self.selected_article_id == Some(article_id) {
+            self.selected_article_id = None;
+        } else {
+            self.selected_article_id = Some(article_id);
+            let stale = self
+                .snapshot
+                .articles
+                .iter()
+                .find(|a| a.id == article_id)
+                .is_some_and(views::article_needs_reread);
+            if stale && !self.reread_done.contains(&article_id) {
+                self.reread_article(article_id, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn reread_article(&mut self, article_id: i64, cx: &mut Context<Self>) {
+        if self.rereading_article.is_some() {
+            return;
+        }
+        self.rereading_article = Some(article_id);
+        self.reread_done.insert(article_id);
+        let db = self.core.db.clone();
+        let runtime = self.core.runtime.handle().clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = runtime
+                .spawn(async move {
+                    let client = crate::ingestion::http_client()?;
+                    crate::ingestion::refetch_article(&db, &client, article_id, None).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.rereading_article = None;
+                this.status_note = Some(match result {
+                    Ok(Ok(true)) => "Article read again with the current reader.".into(),
+                    Ok(Ok(false)) => "The page was read but no story text was found. Open the source to read it.".into(),
+                    Ok(Err(e)) => format!("Could not read the article again: {e:#}").into(),
+                    Err(e) => format!("Reading failed: {e}").into(),
+                });
+                this.refresh_snapshot(cx);
+            });
+        })
+        .detach();
+    }
+
     fn start_ingestion(&mut self, cx: &mut Context<Self>) {
         if self.ingestion_running {
             return;
@@ -253,6 +380,9 @@ impl SyndicateShell {
                             report.feeds_checked, report.items_seen, report.articles_saved, report.stories_merged,
                             report.duplicates_skipped, report.article_fetch_failures, report.feed_errors
                         );
+                        if report.articles_refreshed > 0 {
+                            note.push_str(&format!(" Filled in {} headline-only articles.", report.articles_refreshed));
+                        }
                         if live.updated > 0 {
                             note.push_str(&format!(" Added new sources to {} live Facebook posts.", live.updated));
                         }
@@ -794,6 +924,8 @@ impl Render for SyndicateShell {
                                 Route::NichesAndFeeds => {
                                     let run_ingestion_entity = cx.entity().downgrade();
                                     let page_entity = cx.entity().downgrade();
+                                    let reread_entity = cx.entity().downgrade();
+                                    self.load_page_images(cx);
                                     views::render_niches_and_feeds(
                                         &self.snapshot,
                                         self.niche_editor.clone().into_any_element(),
@@ -814,10 +946,7 @@ impl Render for SyndicateShell {
                                         },
                                         move |article_id, _, cx| {
                                             if let Some(view) = entity_select_article.upgrade() {
-                                                view.update(cx, |this, cx| {
-                                                    this.selected_article_id = Some(article_id);
-                                                    cx.notify();
-                                                });
+                                                view.update(cx, |this, cx| this.toggle_article(article_id, cx));
                                             }
                                         },
                                         move |url, _, cx| {
@@ -832,6 +961,13 @@ impl Render for SyndicateShell {
                                                 });
                                             }
                                         },
+                                        move |article_id, _, cx| {
+                                            if let Some(view) = reread_entity.upgrade() {
+                                                view.update(cx, |this, cx| this.reread_article(article_id, cx));
+                                            }
+                                        },
+                                        &self.article_images,
+                                        self.rereading_article,
                                         self.selected_article_id,
                                         self.ingestion_running,
                                         cx,

@@ -42,6 +42,9 @@ pub struct IngestionReport {
     pub article_fetch_failures: usize,
     /// Articles whose Google News date was off from the publisher's own date.
     pub dates_corrected: usize,
+    /// Headline-only articles saved earlier that were read again and filled in.
+    #[serde(default)]
+    pub articles_refreshed: usize,
 }
 
 /// Runs one complete local ingestion pass over active niche search terms and optional RSS feeds.
@@ -50,14 +53,7 @@ pub async fn run_ingestion_once(
     db: &crate::db::Database,
     browser_override: Option<&str>,
 ) -> anyhow::Result<IngestionReport> {
-    use std::time::Duration;
-
-    let client = reqwest::Client::builder()
-        .user_agent("Syndicate/0.1 (+local content research)")
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(25))
-        .redirect(reqwest::redirect::Policy::limited(8))
-        .build()?;
+    let client = http_client()?;
     let niches = db.list_niches()?;
     let sources = db.list_sources()?;
     let mut report = IngestionReport::default();
@@ -128,9 +124,8 @@ async fn ingest_feed(
     browser_override: Option<&str>,
     report: &mut IngestionReport,
 ) -> anyhow::Result<()> {
-    use crate::fetcher::{is_google_news_url, resolve_google_news_url};
+    use crate::fetcher::is_google_news_url;
     use crate::parser::parse_feed_items;
-    use sha2::{Digest, Sha256};
 
     report.feeds_checked += 1;
     let response = match client.get(feed_url).send().await {
@@ -170,13 +165,41 @@ async fn ingest_feed(
                 Err(_) => continue,
             },
         };
-        let resolved = resolve_google_news_url(client, &absolute_item_url).await;
+        let resolved = resolve_with_retry(client, &absolute_item_url).await;
         let mut canonical_url = resolved.trim().to_string();
         if let Ok(mut parsed) = url::Url::parse(&canonical_url) {
             parsed.set_fragment(None);
             canonical_url = parsed.to_string();
         }
         if canonical_url.is_empty() {
+            continue;
+        }
+
+        // Already saved with its full text: just link it to this niche, don't fetch again.
+        // A saved headline-only entry is read again and filled in.
+        // An earlier run may have saved it under the Google link when the lookup failed.
+        let known = match db.canonical_item_by_hash(&crate::db::url_hash(&canonical_url))? {
+            Some(found) => Some(found),
+            None => db.canonical_item_by_hash(&crate::db::url_hash(&absolute_item_url))?,
+        };
+        if let Some((_, _, true)) = known {
+            if let Some(niche) = niche {
+                db.link_item_to_niche(&crate::db::url_hash(&canonical_url), &niche.id, discovered_via)?;
+            }
+            report.duplicates_skipped += 1;
+            continue;
+        }
+        if let Some((id, _, false)) = known
+            && !is_google_news_url(&canonical_url)
+        {
+            if refetch_article(db, client, id, browser_override).await.unwrap_or(false) {
+                report.articles_refreshed += 1;
+            }
+            if let Some(niche) = niche
+                && let Some(hash) = db.canonical_item_hash(id)?
+            {
+                db.link_item_to_niche(&hash, &niche.id, discovered_via)?;
+            }
             continue;
         }
 
@@ -237,11 +260,7 @@ async fn ingest_feed(
             report.dates_corrected += 1;
         }
         let published = dates.published_at;
-        let digest = Sha256::digest(canonical_url.as_bytes());
-        let url_hash = digest
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
+        let url_hash = crate::db::url_hash(&canonical_url);
         let saved = db.save_canonical_item(
             &canonical_url,
             &url_hash,
@@ -296,6 +315,63 @@ fn merge_if_duplicate_story(
         Some((parent_id, score)) => db.attach_duplicate(url_hash, parent_id, score),
         None => Ok(false),
     }
+}
+
+/// Google sometimes refuses a burst of link lookups; one more try after a pause usually
+/// gets the publisher's address.
+async fn resolve_with_retry(client: &reqwest::Client, url: &str) -> String {
+    use crate::fetcher::{is_google_news_url, resolve_google_news_url};
+    let first = resolve_google_news_url(client, url).await;
+    if !is_google_news_url(&first) {
+        return first;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    resolve_google_news_url(client, url).await
+}
+
+/// Reads a saved article again with the current reader and stores the result. Used for
+/// articles saved before the reader improved and for headline-only entries. Returns true
+/// when full text was found.
+pub async fn refetch_article(
+    db: &crate::db::Database,
+    client: &reqwest::Client,
+    id: i64,
+    browser_override: Option<&str>,
+) -> anyhow::Result<bool> {
+    let (url, feed_date) = db
+        .canonical_item_url(id)?
+        .ok_or_else(|| anyhow::anyhow!("article was removed"))?;
+    let url = resolve_with_retry(client, &url).await;
+    if crate::fetcher::is_google_news_url(&url) {
+        anyhow::bail!("Google News would not give the publisher's link. Try again in a minute.");
+    }
+    let (fetched, extracted) = fetch_article(client, &url, browser_override).await;
+    let article = extracted?;
+    let text = Some(article.article_text.trim()).filter(|t| !t.is_empty());
+    let published =
+        dates::reconcile(feed_date.as_deref(), article.published_at.as_deref(), chrono::Utc::now()).published_at;
+    db.update_canonical_content(
+        id,
+        article.canonical_url.as_deref().filter(|u| !u.is_empty()).unwrap_or(&url),
+        article.title.as_deref().map(str::trim).filter(|t| !t.is_empty()),
+        text,
+        published.as_deref(),
+        article.lead_image.as_deref(),
+        article.site_name.as_deref(),
+        fetched.tier_used,
+    )?;
+    Ok(text.is_some())
+}
+
+/// A client set up the way ingestion uses it.
+pub fn http_client() -> anyhow::Result<reqwest::Client> {
+    use std::time::Duration;
+    Ok(reqwest::Client::builder()
+        .user_agent("Syndicate/0.1 (+local content research)")
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(25))
+        .redirect(reqwest::redirect::Policy::limited(8))
+        .build()?)
 }
 
 /// Fetches a story page and extracts it. When the page yields little text (script-built

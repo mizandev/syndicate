@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod inspector;
 
 pub use inspector::{

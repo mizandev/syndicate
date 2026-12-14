@@ -362,20 +362,13 @@ where
 pub const ARTICLES_PER_PAGE: usize = 25;
 
 #[allow(clippy::too_many_arguments)]
-pub fn render_niches_and_feeds(
-    snapshot: &AppSnapshot,
-    niche_editor: AnyElement,
-    article_query: &Entity<InputState>,
-    article_page: usize,
-    on_page: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
-    on_run_ingestion: impl Fn(&mut Window, &mut App) + Clone + 'static,
-    on_select_article: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
-    on_open_article: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
-    selected_article_id: Option<i64>,
-    ingestion_running: bool,
-    cx: &App,
-) -> impl IntoElement {
-    let query = article_query.read(cx).value().trim().to_lowercase();
+/// Articles matching the library search, the page shown, and the page count.
+pub fn visible_articles<'a>(
+    snapshot: &'a AppSnapshot,
+    query: &str,
+    page: usize,
+) -> (Vec<&'a CanonicalArticle>, usize, usize, usize) {
+    let query = query.trim().to_lowercase();
     let matching: Vec<&CanonicalArticle> = snapshot
         .articles
         .iter()
@@ -386,13 +379,90 @@ pub fn render_niches_and_feeds(
         })
         .collect();
     let pages = matching.len().div_ceil(ARTICLES_PER_PAGE).max(1);
-    let page = article_page.min(pages - 1);
-    let visible: Vec<&CanonicalArticle> = matching
-        .iter()
+    let page = page.min(pages - 1);
+    let total = matching.len();
+    let visible = matching
+        .into_iter()
         .skip(page * ARTICLES_PER_PAGE)
         .take(ARTICLES_PER_PAGE)
-        .copied()
         .collect();
+    (visible, total, page, pages)
+}
+
+/// True when a saved article has only its headline or was saved as one block of text
+/// (by the older reader), so opening it should read the page again.
+pub fn article_needs_reread(article: &CanonicalArticle) -> bool {
+    let text = article.full_content.as_deref().unwrap_or("").trim();
+    // The older reader never kept paragraph breaks, and sometimes kept only a teaser.
+    !article.url.is_empty() && !text.contains("\n\n")
+}
+
+/// "14 Dec 2026, 1:05 PM" in the PC's time zone.
+pub fn friendly_date(value: Option<&str>) -> String {
+    let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return "date unknown".to_string();
+    };
+    let format = "%-d %b %Y, %-I:%M %p";
+    if let Ok(when) = chrono::DateTime::parse_from_rfc3339(raw) {
+        return when.with_timezone(&chrono::Local).format(format).to_string();
+    }
+    if let Ok(when) = chrono::DateTime::parse_from_rfc2822(raw) {
+        return when.with_timezone(&chrono::Local).format(format).to_string();
+    }
+    // Older entries kept the publisher's own local time without a zone.
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S") {
+        return naive.format(format).to_string();
+    }
+    raw.to_string()
+}
+
+/// Article text with its light markup drawn: "## " subheadings, "• " list items, "> "
+/// quotes, blank lines between paragraphs and line breaks inside them.
+pub fn article_body(text: &str, cx: &App) -> Div {
+    v_flex().gap_3().children(text.split("\n\n").map(str::trim).filter(|b| !b.is_empty()).map(|block| {
+        if let Some(heading) = block.strip_prefix("## ") {
+            crate::ui::fonts::content_text(heading.to_string(), cx)
+                .font_bold()
+                .text_base()
+                .pt_1()
+        } else if let Some(item) = block.strip_prefix("• ") {
+            h_flex()
+                .gap_2()
+                .items_start()
+                .pl_2()
+                .child(div().child("•"))
+                .child(crate::ui::fonts::content_text(item.to_string(), cx).flex_1().min_w_0())
+        } else if let Some(quote) = block.strip_prefix("> ") {
+            crate::ui::fonts::content_text(quote.to_string(), cx)
+                .pl_3()
+                .border_l_2()
+                .border_color(cx.theme().primary)
+                .italic()
+                .text_color(cx.theme().muted_foreground)
+        } else {
+            crate::ui::fonts::content_text(block.to_string(), cx)
+        }
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_niches_and_feeds(
+    snapshot: &AppSnapshot,
+    niche_editor: AnyElement,
+    article_query: &Entity<InputState>,
+    article_page: usize,
+    on_page: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
+    on_run_ingestion: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    on_select_article: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
+    on_open_article: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
+    on_reread_article: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
+    article_images: &std::collections::HashMap<String, std::path::PathBuf>,
+    rereading_article: Option<i64>,
+    selected_article_id: Option<i64>,
+    ingestion_running: bool,
+    cx: &App) -> impl IntoElement {
+    let query = article_query.read(cx).value().to_string();
+    let (visible, matching_len, page, pages) = visible_articles(snapshot, &query, article_page);
     let prev = on_page.clone();
     let next = on_page.clone();
 
@@ -434,7 +504,7 @@ pub fn render_niches_and_feeds(
                         .child(div().w(px(320.)).child(Input::new(article_query).small()))
                         .child(div().flex_1().text_xs().text_color(cx.theme().muted_foreground).child(format!(
                             "{} of {} articles • page {} of {}",
-                            matching.len(),
+                            matching_len,
                             snapshot.articles.len(),
                             page + 1,
                             pages
@@ -454,61 +524,134 @@ pub fn render_niches_and_feeds(
                                 .on_click(move |_, window, cx| next(page + 1, window, cx)),
                         ),
                 )
-                .when_some(
-                    selected_article_id.and_then(|id| snapshot.articles.iter().find(|a| a.id == id)),
-                    |panel, article| {
-                        let source_url = article.url.clone();
-                        let open_source = on_open_article.clone();
-                        panel.child(
-                            v_flex()
-                                .gap_2()
-                                .p_3()
-                                .rounded(cx.theme().radius)
-                                .border_1()
-                                .border_color(cx.theme().primary)
-                                .bg(cx.theme().background)
-                                .child(crate::ui::fonts::content_text(article.title.clone(), cx).font_bold().text_lg())
-                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
-                                    "{} • {} • {}",
-                                    article.source_name,
-                                    article.status,
-                                    article.published_at.as_deref().unwrap_or("date unavailable")
-                                )))
-                                .child(crate::ui::fonts::content_text(article.full_content.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-                                    article.content_preview.clone().unwrap_or_else(|| "No article text was extracted. Open the source to read the original.".to_string())
-                                }), cx).text_sm())
-                                .child(Button::new(("open-selected-article-source", article.id as usize))
-                                    .small()
-                                    .label("Open Original Source")
-                                    .on_click(move |_, window, cx| open_source(source_url.clone(), window, cx)))
-                        )
-                    },
-                )
                 .children(visible.into_iter().map(|article| {
                     let title = if article.title.trim().is_empty() { "Untitled article" } else { article.title.as_str() };
                     let article_id = article.id;
-                    let select_article = on_select_article.clone();
-                    let open_source = on_open_article.clone();
-                    let source_url = article.url.clone();
                     let selected = selected_article_id == Some(article.id);
-                    v_flex().gap_1().p_3().rounded(cx.theme().radius)
-                        .border_1().border_color(if selected { cx.theme().primary } else { cx.theme().border })
+                    let image = article.image_url.as_ref().and_then(|u| article_images.get(u)).cloned();
+                    let toggle = on_select_article.clone();
+                    let toggle_button = on_select_article.clone();
+                    let open_source = on_open_article.clone();
+                    let reread = on_reread_article.clone();
+                    let source_url = article.url.clone();
+                    let rereading = rereading_article == Some(article_id);
+                    let headline_only = article.full_content.as_deref().unwrap_or("").trim().chars().count() < 200;
+                    let meta = format!(
+                        "{} • {} • {}",
+                        article.source_name,
+                        friendly_date(article.published_at.as_deref()),
+                        article.status
+                    );
+
+                    // The whole top of the card opens and closes the article.
+                    let header = h_flex()
+                        .id(("article-card", article_id as usize))
+                        .gap_3()
+                        .items_start()
+                        .cursor_pointer()
+                        .on_click(move |_, window, cx| toggle(article_id, window, cx))
+                        .when_some(image.clone().filter(|_| !selected), |this, path| {
+                            this.child(
+                                img(path)
+                                    .flex_none()
+                                    .w(px(132.))
+                                    .h(px(84.))
+                                    .rounded(cx.theme().radius)
+                                    .object_fit(ObjectFit::Cover),
+                            )
+                        })
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(
+                                    crate::ui::fonts::content_text(title.to_string(), cx)
+                                        .font_semibold()
+                                        .when(selected, |t| t.text_lg().font_bold()),
+                                )
+                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(meta))
+                                .when(!selected && headline_only, |this| {
+                                    this.child(
+                                        div()
+                                            .text_xs()
+                                            .italic()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Only the headline was saved. Open it to fetch the full story."),
+                                    )
+                                })
+                                .when(!selected && !headline_only, |this| {
+                                    this.when_some(article.content_preview.clone(), |this, preview| {
+                                        this.child(
+                                            crate::ui::fonts::content_text(preview, cx)
+                                                .text_sm()
+                                                .line_clamp(3)
+                                                .text_color(cx.theme().muted_foreground),
+                                        )
+                                    })
+                                }),
+                        );
+
+                    let body_text = article
+                        .full_content
+                        .clone()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| "No article text was saved. Click Read Again or open the source.".to_string());
+
+                    v_flex()
+                        .gap_2()
+                        .p_3()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(if selected { cx.theme().primary } else { cx.theme().border })
                         .bg(if selected { cx.theme().background } else { cx.theme().group_box })
-                        .child(crate::ui::fonts::content_text(title.to_string(), cx).font_semibold())
-                        .child(div().text_xs().text_color(cx.theme().muted_foreground)
-                            .child(format!("{} • {} • {}", article.source_name, article.status, article.published_at.as_deref().unwrap_or("date unavailable"))))
-                        .when_some(article.content_preview.clone(), |this, preview| this.child(
-                            crate::ui::fonts::content_text(preview, cx).text_sm().text_color(cx.theme().muted_foreground)
-                        ))
-                        .child(h_flex().gap_2()
-                            .child(Button::new(("read-article", article_id as usize))
-                                .small()
-                                .label(if selected { "Currently Open" } else { "Read Article" })
-                                .on_click(move |_, window, cx| select_article(article_id, window, cx)))
-                            .child(Button::new(("open-article-source", article_id as usize))
-                                .small()
-                                .label("Open Source")
-                                .on_click(move |_, window, cx| open_source(source_url.clone(), window, cx))))
+                        .child(header)
+                        .when(selected, |this| {
+                            this.when_some(image, |this, path| {
+                                this.child(
+                                    img(path)
+                                        .w_full()
+                                        .h(px(340.))
+                                        .rounded(cx.theme().radius)
+                                        .object_fit(ObjectFit::Contain),
+                                )
+                            })
+                            .when(rereading, |this| {
+                                this.child(note_text("Reading the article again with the current reader...", cx))
+                            })
+                            .child(article_body(&body_text, cx).text_sm().pt_1())
+                        })
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .pt_1()
+                                .child(
+                                    Button::new(("read-article", article_id as usize))
+                                        .small()
+                                        .when(selected, |b| b.selected(true))
+                                        .label(if selected { "Close Article" } else { "Read Article" })
+                                        .on_click(move |_, window, cx| toggle_button(article_id, window, cx)),
+                                )
+                                .child(
+                                    Button::new(("open-article-source", article_id as usize))
+                                        .small()
+                                        .ghost()
+                                        .icon(IconName::ExternalLink)
+                                        .label("Open Source")
+                                        .on_click(move |_, window, cx| open_source(source_url.clone(), window, cx)),
+                                )
+                                .when(selected, |this| {
+                                    this.child(
+                                        Button::new(("reread-article", article_id as usize))
+                                            .small()
+                                            .ghost()
+                                            .icon(IconName::RefreshCw)
+                                            .label(if rereading { "Reading..." } else { "Read Again" })
+                                            .disabled(rereading)
+                                            .on_click(move |_, window, cx| reread(article_id, window, cx)),
+                                    )
+                                }),
+                        )
                 }))
                 .when(snapshot.articles.is_empty(), |this| this.child(note_text("No articles yet. Click Search Now above to find stories.", cx))),
         )

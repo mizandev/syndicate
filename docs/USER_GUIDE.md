@@ -148,7 +148,12 @@ then **Save Branding**. New posts use the saved design.
 ## 6. Daily use: find, write, review, publish
 
 1. **Search Now** (Overview or Niches & Feeds) fetches new stories. Saved articles appear in
-   the **Article Library**, which you can search and page through.
+   the **Article Library**, which you can search and page through. Each card shows the
+   story's photo and the first lines of text. Click anywhere on a card (or **Read
+   Article**) to open the full story inside that card, with its photo, paragraphs,
+   subheadings, lists and quotes; click again or **Close Article** to fold it. Stories
+   saved with only a headline, or by an older version as one block of text, are read
+   again automatically when you open them; **Read Again** does it on demand.
 2. **Write Drafts** (Overview or Review Gate) asks the AI to write posts for new stories.
 3. In the **Review Gate**, click a draft in the queue:
    - Edit the **Headline** (used on the card) and **Caption**, then **Save Changes**.

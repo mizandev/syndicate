@@ -37,6 +37,12 @@ pub struct Database {
     db_path: Option<PathBuf>,
 }
 
+/// SHA-256 of an article URL, as stored in `canonical_items.url_hash`.
+pub fn url_hash(url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(url.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 impl Database {
     /// Opens (or creates) the SQLite database at `path` and applies initial migrations.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -456,6 +462,73 @@ impl Database {
             ],
         )?;
         Ok(changed == 1)
+    }
+
+    /// The saved article with this URL hash: (id, fetch tier, already has full text).
+    pub fn canonical_item_by_hash(&self, url_hash: &str) -> Result<Option<(i64, Option<String>, bool)>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.query_row(
+            "SELECT id, fetch_tier, status IN ('enriched', 'routed', 'archived')
+             FROM canonical_items WHERE url_hash = ?1",
+            [url_hash],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn canonical_item_hash(&self, id: i64) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.query_row("SELECT url_hash FROM canonical_items WHERE id = ?1", [id], |row| row.get(0))
+            .optional()
+            .map_err(Into::into)
+    }
+
+    /// URL and feed date of a saved article.
+    pub fn canonical_item_url(&self, id: i64) -> Result<Option<(String, Option<String>)>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.query_row(
+            "SELECT url_origin, published_at FROM canonical_items WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    /// Replaces a saved article's text and details after it was read again. The URL is
+    /// updated too unless another saved article already has it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_canonical_content(
+        &self,
+        id: i64,
+        url: &str,
+        title: Option<&str>,
+        content: Option<&str>,
+        published_at: Option<&str>,
+        image: Option<&str>,
+        source_name: Option<&str>,
+        fetch_tier: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "UPDATE canonical_items SET
+                url_origin = CASE WHEN EXISTS (SELECT 1 FROM canonical_items o WHERE o.url_hash = ?9 AND o.id != ?1)
+                                  THEN url_origin ELSE ?2 END,
+                url_hash = CASE WHEN EXISTS (SELECT 1 FROM canonical_items o WHERE o.url_hash = ?9 AND o.id != ?1)
+                                THEN url_hash ELSE ?9 END,
+                updated_at = datetime('now'),
+                title_clean = COALESCE(?3, title_clean),
+                full_content = COALESCE(?4, full_content),
+                published_at = COALESCE(?5, published_at),
+                url_img_lead = COALESCE(?6, url_img_lead),
+                source_name = COALESCE(?7, source_name),
+                fetch_tier = ?8,
+                status = CASE WHEN status = 'new' AND ?4 IS NOT NULL THEN 'enriched' ELSE status END
+             WHERE id = ?1",
+            params![id, url, title, content, published_at, image, source_name, fetch_tier, url_hash(url)],
+        )?;
+        Ok(())
     }
 
     /// Lists recently discovered canonical articles for the desktop review workflow.

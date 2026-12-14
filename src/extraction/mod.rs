@@ -223,9 +223,20 @@ fn html_fragment_paragraphs(fragment: &str) -> Vec<String> {
         if nested {
             continue;
         }
-        let text = normalize_text(&el.text().collect::<String>());
-        if text.chars().count() >= 2 && !is_boilerplate(&text) && !out.contains(&text) {
-            out.push(text);
+        let text = block_text(el);
+        if text.chars().count() < 2 || is_boilerplate(&text) {
+            continue;
+        }
+        // Light markup the reader and the AI both understand: "## " starts a subheading,
+        // "• " a list item and "> " a quote. Line breaks inside a block are kept.
+        let marked = match el.value().name() {
+            "h2" | "h3" | "h4" => format!("## {}", text.replace('\n', " ")),
+            "li" => format!("• {text}"),
+            "blockquote" => format!("> {text}"),
+            _ => text,
+        };
+        if !out.contains(&marked) {
+            out.push(marked);
         }
     }
     if out.is_empty() {
@@ -437,6 +448,23 @@ fn resolve_url(base: Option<&Url>, value: &str) -> Option<String> {
     }
     base?.join(value).ok().map(|u| u.to_string())
 }
+/// A block's text with `<br>` kept as line breaks and other whitespace collapsed.
+fn block_text(el: scraper::ElementRef) -> String {
+    let mut raw = String::new();
+    for node in el.descendants() {
+        match node.value() {
+            scraper::Node::Text(t) => raw.push_str(t),
+            scraper::Node::Element(e) if e.name() == "br" => raw.push('\n'),
+            _ => {}
+        }
+    }
+    raw.split('\n')
+        .map(normalize_text)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn normalize_text(value: &str) -> String {
     value
         .split_whitespace()
@@ -449,6 +477,23 @@ fn normalize_text(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_headings_lists_quotes_and_line_breaks() {
+        let html = "<div><p>First line<br>second line</p><h2>What changes</h2>\
+                    <ul><li>Point one</li><li>Point two</li></ul>\
+                    <blockquote><p>Quoted words</p></blockquote></div>";
+        assert_eq!(
+            html_fragment_paragraphs(html),
+            vec![
+                "First line\nsecond line",
+                "## What changes",
+                "• Point one",
+                "• Point two",
+                "> Quoted words",
+            ]
+        );
+    }
 
     #[test]
     fn extracts_article_and_resolves_relative_metadata_urls() {
