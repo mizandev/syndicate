@@ -71,7 +71,7 @@ A niche is one topic you publish about, usually one Facebook Page. Open **Niches
 | Name | Shown in the app and on the Overview. |
 | Country | Two letters, such as `BD`, `IN` or `US`. Picks the local Google News edition. Click a country under the field instead of typing. |
 | Description | Optional note for yourself and the AI. |
-| Topic keywords | Comma separated. They keep the AI on topic and help spot the same story from different outlets. |
+| Topic keywords | Comma separated, for example `নিয়োগ, চাকরি, job circular, বিসিএস`. A new story is kept only if its headline or opening mentions one of them, because Google News also returns loosely related stories. They also keep the AI on topic and help spot the same story from different outlets. Use real topic words, not the niche's name. |
 | Writing tone | Pick one of the suggestions under the field, or write your own. |
 | Source line label | The text before outlet names on cards and in the sources comment, such as `Sources:`. |
 | Default hashtags, Max hashtags | Hashtags added to posts, and the most a post may carry. Hashtag ideas built from the name and keywords appear under the field; click one to add or remove it. |

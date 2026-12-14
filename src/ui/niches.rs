@@ -649,7 +649,7 @@ impl Render for NicheEditor {
             .child(field("Description", &self.form.description, cx))
             .child(field("Topic keywords", &self.form.keywords, cx))
             .child(hint(
-                "Keywords help the AI stay on topic and help merge the same story from different outlets.",
+                "New stories must mention at least one keyword (in the headline or opening) to be kept, because Google News also returns loosely related stories. Keywords also keep the AI on topic and help merge the same story from different outlets.",
                 cx,
             ))
             .child(two_col(

@@ -402,6 +402,9 @@ impl SyndicateShell {
                             report.feeds_checked, report.items_seen, report.articles_saved, report.stories_merged,
                             report.duplicates_skipped, report.article_fetch_failures, report.feed_errors
                         );
+                        if report.off_topic_skipped > 0 {
+                            note.push_str(&format!(" Skipped {} off-topic stories (no topic keyword).", report.off_topic_skipped));
+                        }
                         if report.articles_refreshed > 0 {
                             note.push_str(&format!(" Filled in {} headline-only articles.", report.articles_refreshed));
                         }

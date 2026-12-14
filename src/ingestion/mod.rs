@@ -39,6 +39,9 @@ pub struct IngestionReport {
     pub duplicates_skipped: usize,
     /// New articles recognised as the same story from another outlet and merged.
     pub stories_merged: usize,
+    /// Stories skipped because they mention none of the niche's topic keywords.
+    #[serde(default)]
+    pub off_topic_skipped: usize,
     pub article_fetch_failures: usize,
     /// Articles whose Google News date was off from the publisher's own date.
     pub dates_corrected: usize,
@@ -263,6 +266,15 @@ async fn ingest_feed(
             }
         }
 
+        // Google News matches loosely (any word of the term, related stories), so a story
+        // must mention one of the niche's keywords to be kept.
+        if let Some(niche) = niche
+            && !is_on_topic(niche, &title_clean, content.as_deref())
+        {
+            report.off_topic_skipped += 1;
+            continue;
+        }
+
         let dates = dates::reconcile(
             feed_date.as_deref(),
             publisher_date.as_deref(),
@@ -327,6 +339,30 @@ fn merge_if_duplicate_story(
         Some((parent_id, score)) => db.attach_duplicate(url_hash, parent_id, score),
         None => Ok(false),
     }
+}
+
+/// The niche's keywords that work as an on-topic check. A keyword that only repeats the
+/// niche's name is ignored, so a niche without real keywords keeps everything.
+pub fn topic_keywords(niche: &Niche) -> Vec<String> {
+    let name = niche.name.trim().to_lowercase();
+    niche
+        .topic_keywords
+        .iter()
+        .flat_map(|k| k.split([',', '،', ';']))
+        .map(|k| k.trim().trim_matches('"').to_lowercase())
+        .filter(|k| k.chars().count() >= 2 && *k != name)
+        .collect()
+}
+
+/// True when the headline or the opening of the story mentions a topic keyword.
+pub fn is_on_topic(niche: &Niche, title: &str, text: Option<&str>) -> bool {
+    let keywords = topic_keywords(niche);
+    if keywords.is_empty() {
+        return true;
+    }
+    let opening: String = text.unwrap_or("").chars().take(2000).collect();
+    let haystack = format!("{title}\n{opening}").to_lowercase();
+    keywords.iter().any(|k| haystack.contains(k.as_str()))
 }
 
 /// Google sometimes refuses a burst of link lookups; one more try after a pause usually
@@ -447,4 +483,55 @@ pub async fn fetch_article(
         }
     }
     (fetched, extracted)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::domain::Niche;
+
+    fn niche(keywords: &[&str]) -> Niche {
+        Niche {
+            id: "n".into(),
+            name: "BD Job Syndicate".into(),
+            slug: "n".into(),
+            description: None,
+            topic_keywords: keywords.iter().map(|k| k.to_string()).collect(),
+            target_language: "bn".into(),
+            target_country: "BD".into(),
+            fetch_languages: Vec::new(),
+            tone_style: String::new(),
+            default_hashtags: Vec::new(),
+            max_hashtags: 0,
+            source_attribution_label: String::new(),
+            first_comment_sources: false,
+            is_active: true,
+        }
+    }
+
+    #[test]
+    fn keeps_only_stories_that_mention_a_keyword() {
+        // Only the niche's name as a keyword: no check.
+        assert!(super::is_on_topic(
+            &niche(&["BD Job Syndicate"]),
+            "School summer holidays",
+            None
+        ));
+        let jobs = niche(&["নিয়োগ", "job circular, বিসিএস"]);
+        assert!(super::is_on_topic(
+            &jobs,
+            "শিক্ষক নিয়োগ নীতিমালায় পরিবর্তন",
+            None
+        ));
+        assert!(super::is_on_topic(
+            &jobs,
+            "Update",
+            Some("The Job Circular is out")
+        ));
+        assert!(super::is_on_topic(&jobs, "৫০তম বিসিএসের ফল", None));
+        assert!(!super::is_on_topic(
+            &jobs,
+            "Summer Vacation, School",
+            Some("ছুটি নিয়ে নতুন নিয়ম")
+        ));
+    }
 }

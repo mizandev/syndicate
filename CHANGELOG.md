@@ -4,6 +4,12 @@ All notable changes to Syndicate. Dates are when the work landed locally.
 
 ## Unreleased
 
+### 2026-12-14: On-topic check
+
+- Search Now keeps a new story only when its headline or opening mentions one of the
+  niche's topic keywords. A keyword that just repeats the niche's name doesn't count, so
+  niches without real keywords keep everything as before.
+
 ### 2026-12-14: Article library
 
 **Changed**
