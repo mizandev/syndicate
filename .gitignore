@@ -24,3 +24,7 @@ Cargo.lock
 *.log
 .DS_Store
 Thumbs.db
+
+# Saved news pages used by examples/article_audit.rs (publishers own them)
+/tests/fixtures/articles/raw/
+/tests/fixtures/articles/rendered/

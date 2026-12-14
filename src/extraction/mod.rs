@@ -1,5 +1,11 @@
-//! Native HTML article extraction. This module is deliberately platform-independent.
-//! It uses the existing `scraper` dependency and does not require a browser runtime.
+//! Native HTML article extraction. This module is deliberately platform-independent and
+//! does not need a browser.
+//!
+//! Metadata comes from JSON-LD and social tags (`scraper`). The story body comes from
+//! whichever is more complete: the JSON-LD `articleBody`, or the page itself as read by
+//! `dom_smoothie` (a port of Mozilla Readability). Many Bangladeshi news sites put only a
+//! teaser in JSON-LD, so the page wins when it is clearly longer. Paragraphs are kept,
+//! separated by blank lines.
 
 use anyhow::{Result, bail};
 use scraper::{Html, Selector};
@@ -61,6 +67,7 @@ pub fn extract_article(html: &str, page_url: &str) -> Result<ExtractedArticle> {
     });
 
     let json_ld = json_ld_objects(&document);
+    let mut json_body = String::new();
     for object in &json_ld {
         if out.title.is_none() {
             out.title = json_string(object, &["headline", "name"]);
@@ -77,26 +84,111 @@ pub fn extract_article(html: &str, page_url: &str) -> Result<ExtractedArticle> {
         if out.lead_image.is_none() {
             out.lead_image = json_image(object).and_then(|v| resolve_url(base.as_ref(), &v));
         }
-        if out.article_text.is_empty() {
-            out.article_text = json_string(object, &["articleBody"]).unwrap_or_default();
+        if json_body.is_empty() {
+            json_body = object
+                .get("articleBody")
+                .and_then(|v| v.as_str())
+                .map(html_fragment_paragraphs)
+                .unwrap_or_default()
+                .join("\n\n");
         }
     }
 
-    if out.article_text.trim().len() < 200 {
-        out.article_text = extract_body_text(&document);
+    let (page_paragraphs, page_html) = readable_paragraphs(html, page_url)
+        .filter(|(p, _)| p.iter().map(String::len).sum::<usize>() >= 200)
+        .unwrap_or_else(|| (extract_body_paragraphs(&document), None));
+    let page_body = page_paragraphs.join("\n\n");
+    out.article_text = choose_body(&json_body, &page_body, page_paragraphs.len());
+    if out.article_text == page_body {
+        out.article_html = page_html;
     }
-    out.article_text = normalize_text(&out.article_text);
-    if out.title.as_deref().unwrap_or_default().trim().is_empty() {
-        out.title = None;
-    }
+    // Strip outlet suffixes such as "Headline | The Daily Star".
+    out.title = out
+        .title
+        .take()
+        .map(|t| crate::parser::title_cleaner::clean_article_title(&t, out.site_name.as_deref()).0)
+        .filter(|t| !t.trim().is_empty());
     if out.article_text.is_empty() {
         bail!("no meaningful article body found");
     }
     Ok(out)
 }
 
-fn extract_body_text(document: &Html) -> String {
-    let mut best = String::new();
+/// Echosphere's rule: the page wins over JSON-LD when it has at least 3 paragraphs and is
+/// more than 1.3 times longer (JSON-LD holding just a teaser); otherwise JSON-LD wins when
+/// it has real text.
+fn choose_body(json_body: &str, page_body: &str, page_paragraphs: usize) -> String {
+    let (json_len, page_len) = (json_body.chars().count(), page_body.chars().count());
+    if json_len >= 200 && !(page_paragraphs >= 3 && page_len as f64 > json_len as f64 * 1.3) {
+        json_body.to_string()
+    } else if page_len >= json_len {
+        page_body.to_string()
+    } else {
+        json_body.to_string()
+    }
+}
+
+/// Main story paragraphs and their HTML, as found by Readability.
+fn readable_paragraphs(html: &str, page_url: &str) -> Option<(Vec<String>, Option<String>)> {
+    let cfg = dom_smoothie::Config {
+        max_elements_to_parse: 20_000,
+        ..Default::default()
+    };
+    let mut reader = dom_smoothie::Readability::new(html, Some(page_url), Some(cfg)).ok()?;
+    let article = reader.parse().ok()?;
+    let paragraphs = html_fragment_paragraphs(&article.content);
+    (!paragraphs.is_empty()).then(|| (paragraphs, Some(article.content.to_string())))
+}
+
+/// Paragraph texts from an HTML fragment, or from plain text split on blank lines.
+/// Also handles JSON-LD bodies that hold escaped HTML (`&lt;p&gt;...`).
+fn html_fragment_paragraphs(fragment: &str) -> Vec<String> {
+    let unescaped;
+    let fragment = if fragment.contains("&lt;p") || fragment.contains("&lt;/p") {
+        unescaped = Html::parse_fragment(fragment).root_element().text().collect::<String>();
+        unescaped.as_str()
+    } else {
+        fragment
+    };
+    if !fragment.contains('<') {
+        return fragment
+            .split("\n\n")
+            .flat_map(|block| block.split('\n'))
+            .map(normalize_text)
+            .filter(|p| !p.is_empty() && !is_boilerplate(p))
+            .collect();
+    }
+    let doc = Html::parse_fragment(fragment);
+    let Ok(blocks) = Selector::parse("p, h2, h3, h4, blockquote, li") else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for el in doc.select(&blocks) {
+        // Skip a block nested in another block we already take (a <p> inside a <blockquote>).
+        let nested = el.ancestors().filter_map(scraper::ElementRef::wrap).any(|a| {
+            matches!(a.value().name(), "p" | "blockquote" | "li")
+        });
+        if nested {
+            continue;
+        }
+        let text = normalize_text(&el.text().collect::<String>());
+        if text.chars().count() >= 2 && !is_boilerplate(&text) && !out.contains(&text) {
+            out.push(text);
+        }
+    }
+    if out.is_empty() {
+        let text = normalize_text(&doc.root_element().text().collect::<String>());
+        if !text.is_empty() {
+            out.push(text);
+        }
+    }
+    out
+}
+
+/// Last resort when Readability finds nothing: the longest run of paragraphs inside
+/// `article`, `main` or the page, ignoring headers, footers, navigation and sidebars.
+fn extract_body_paragraphs(document: &Html) -> Vec<String> {
+    let mut best: Vec<String> = Vec::new();
     // Semantic containers are preferred over the whole document.
     for selector in ["article", "main", "[role='main']", "body"] {
         let Ok(sel) = Selector::parse(selector) else {
@@ -108,17 +200,23 @@ fn extract_body_text(document: &Html) -> String {
                 continue;
             };
             for p in node.select(&p_sel) {
-                let text = normalize_text(&p.text().collect::<Vec<_>>().join(" "));
-                if text.len() >= 35 && !is_boilerplate(&text) {
+                let in_chrome = p.ancestors().filter_map(scraper::ElementRef::wrap).any(|a| {
+                    matches!(a.value().name(), "header" | "footer" | "nav" | "aside" | "form")
+                });
+                // Text nodes already carry their own spacing; joining with a space would
+                // put one before punctuation after a link ("Myanmar .").
+                let text = normalize_text(&p.text().collect::<String>());
+                if !in_chrome && text.chars().count() >= 35 && !is_boilerplate(&text) {
                     paragraphs.push(text);
                 }
             }
-            let candidate = paragraphs.join("\n\n");
-            if candidate.len() > best.len() {
-                best = candidate;
+            if paragraphs.iter().map(String::len).sum::<usize>()
+                > best.iter().map(String::len).sum::<usize>()
+            {
+                best = paragraphs;
             }
         }
-        if best.len() >= 200 {
+        if best.iter().map(String::len).sum::<usize>() >= 200 {
             break;
         }
     }
@@ -136,9 +234,21 @@ fn is_boilerplate(text: &str) -> bool {
         "all rights reserved",
         "advertisement",
         "read more:",
+        "guidelines for submission",
+        "for the latest opinions, commentaries",
+        "আরও পড়ুন",
+        "সর্বস্বত্ব সংরক্ষিত",
     ]
     .iter()
     .any(|needle| s.contains(needle))
+}
+
+/// The page's AMP version, if it links one. AMP pages carry the whole story in plain HTML,
+/// which helps when the normal page builds its text with scripts.
+pub fn amp_url(html: &str, page_url: &str) -> Option<String> {
+    let document = Html::parse_document(html);
+    let href = first_attr(&document, &["link[rel='amphtml']"], "href")?;
+    resolve_url(Url::parse(page_url).ok().as_ref(), &href).filter(|u| u != page_url)
 }
 
 fn first_meta(document: &Html, keys: &[&str]) -> Option<String> {
@@ -314,6 +424,67 @@ mod tests {
                 "https://example.com"
             )
             .is_err()
+        );
+    }
+
+    fn story(paragraphs: usize) -> String {
+        (0..paragraphs)
+            .map(|i| format!("<p>Paragraph {i} of the story carries enough words to count as real article text for readers.</p>"))
+            .collect()
+    }
+
+    #[test]
+    fn page_beats_json_ld_teaser_and_keeps_paragraphs() {
+        let html = format!(
+            r#"<html><head><title>T</title><script type="application/ld+json">
+            {{"@type":"NewsArticle","headline":"Big story","articleBody":"Only a short teaser of the story that the site puts in JSON-LD, which is long enough to pass the two hundred character floor but is clearly much shorter than the real article on the page itself."}}
+            </script></head><body><header><p>Site menu and other chrome that is not the story at all, really.</p></header>
+            <article>{}</article><footer><p>Editor and publisher address line, phone and email details.</p></footer></body></html>"#,
+            story(8)
+        );
+        let a = extract_article(&html, "https://example.com/a").unwrap();
+        assert!(a.article_text.contains("Paragraph 7"), "{}", a.article_text);
+        assert!(!a.article_text.contains("teaser"));
+        assert!(!a.article_text.contains("Editor and publisher"));
+        assert_eq!(a.article_text.matches("\n\n").count(), 7, "paragraphs kept");
+    }
+
+    #[test]
+    fn json_ld_body_wins_when_complete_and_escaped_html_is_cleaned() {
+        let body = "&lt;p&gt;First paragraph of a complete story body given in JSON-LD by the publisher, long enough to stand on its own.&lt;/p&gt;&lt;p&gt;Second paragraph continues the story with more detail so the total is comfortably over two hundred characters.&lt;/p&gt;";
+        let html = format!(
+            r#"<html><head><script type="application/ld+json">{{"@type":"NewsArticle","articleBody":"{body}"}}</script></head>
+            <body><article><p>Short page text.</p></article></body></html>"#
+        );
+        let a = extract_article(&html, "https://example.com/b").unwrap();
+        assert!(a.article_text.starts_with("First paragraph"), "{}", a.article_text);
+        assert!(!a.article_text.contains("&lt;") && !a.article_text.contains("<p>"));
+        assert!(a.article_text.contains("\n\nSecond paragraph"));
+    }
+
+    #[test]
+    fn no_space_before_punctuation_after_links() {
+        let html = format!(
+            "<html><body><main><p>The trade sits inside <a href='/m'>Myanmar</a>. That is where it starts, and where the money returns, every single time this happens.</p>{}</main></body></html>",
+            story(3)
+        );
+        let a = extract_article(&html, "https://example.com/c").unwrap();
+        assert!(a.article_text.contains("inside Myanmar. That"), "{}", a.article_text);
+    }
+
+    #[test]
+    fn strips_outlet_suffix_and_finds_amp() {
+        let html = format!(
+            r#"<html><head><meta property="og:title" content="Rohingya need a unified strategy | The Daily Star">
+            <meta property="og:site_name" content="The Daily Star"><link rel="amphtml" href="/amp/story/1"></head>
+            <body><article>{}</article></body></html>"#,
+            story(4)
+        );
+        let a = extract_article(&html, "https://example.com/story/1").unwrap();
+        assert_eq!(a.title.as_deref(), Some("Rohingya need a unified strategy"));
+        assert_eq!(
+            amp_url(&html, "https://example.com/story/1").as_deref(),
+            Some("https://example.com/amp/story/1")
         );
     }
 }

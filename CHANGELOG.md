@@ -4,6 +4,26 @@ All notable changes to Syndicate. Dates are when the work landed locally.
 
 ## Unreleased
 
+### 2026-12-14: Article fetching and parsing
+
+**Changed**
+
+- Story text now comes from whichever is more complete: the JSON-LD `articleBody` or the
+  page itself, read with `dom_smoothie` (a Rust port of Mozilla Readability). Sites that
+  put only a teaser in JSON-LD (Samakal, Probashir Diganta) now give the whole story.
+- Paragraphs are kept, separated by blank lines, instead of one long line.
+- No more stray space before punctuation after links; escaped HTML in JSON-LD is cleaned;
+  outlet names are cut from headlines; page headers, footers and menus are skipped.
+- Requests accept gzip, Brotli and deflate.
+
+**Added**
+
+- AMP fallback: when a page gives little text and links an AMP copy, the copy is used.
+- `examples/article_audit.rs`: scores extraction against saved pages from 10 Bangladeshi
+  news sites (pages are kept out of git). Average went from 88 to 99 out of 100; every
+  site now scores 98 or more. Dhaka Post sits behind a Cloudflare bot check and is
+  reported as unreachable rather than worked around.
+
 ### 2026-12-14: Licence and fonts
 
 **Changed**

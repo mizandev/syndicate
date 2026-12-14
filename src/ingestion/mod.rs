@@ -125,8 +125,7 @@ async fn ingest_feed(
     browser_override: Option<&str>,
     report: &mut IngestionReport,
 ) -> anyhow::Result<()> {
-    use crate::extraction::extract_article;
-    use crate::fetcher::{fetch_with_local_fallback, is_google_news_url, resolve_google_news_url};
+    use crate::fetcher::{is_google_news_url, resolve_google_news_url};
     use crate::parser::parse_feed_items;
     use sha2::{Digest, Sha256};
 
@@ -195,9 +194,9 @@ async fn ingest_feed(
         let mut status = "new".to_string();
 
         if !is_google_news_url(&canonical_url) {
-            let fetched = fetch_with_local_fallback(client, &canonical_url, browser_override).await;
+            let (fetched, extracted) = fetch_article(client, &canonical_url, browser_override).await;
             if !fetched.html.is_empty() {
-                match extract_article(&fetched.html, &canonical_url) {
+                match extracted {
                     Ok(article) => {
                         if let Some(url) = article.canonical_url.as_deref()
                             && !url.is_empty()
@@ -288,4 +287,39 @@ fn merge_if_duplicate_story(
         Some((parent_id, score)) => db.attach_duplicate(url_hash, parent_id, score),
         None => Ok(false),
     }
+}
+
+/// Fetches a story page and extracts it. When the page yields little text (script-built
+/// pages) and links an AMP copy, the AMP copy is used if it gives more.
+pub async fn fetch_article(
+    client: &reqwest::Client,
+    url: &str,
+    browser_override: Option<&str>,
+) -> (
+    crate::fetcher::FetchResult,
+    anyhow::Result<crate::extraction::ExtractedArticle>,
+) {
+    use crate::extraction::{amp_url, extract_article};
+    use crate::fetcher::fetch_with_local_fallback;
+    let mut fetched = fetch_with_local_fallback(client, url, browser_override).await;
+    if fetched.html.is_empty() {
+        return (fetched, Err(anyhow::anyhow!("page could not be fetched")));
+    }
+    let mut extracted = extract_article(&fetched.html, url);
+    let thin = extracted
+        .as_ref()
+        .map_or(true, |a| a.article_text.chars().count() < 300);
+    if thin && let Some(amp) = amp_url(&fetched.html, url) {
+        let amp_fetch = fetch_with_local_fallback(client, &amp, browser_override).await;
+        if let Ok(amp_article) = extract_article(&amp_fetch.html, &amp) {
+            let longer = extracted
+                .as_ref()
+                .map_or(true, |a| amp_article.article_text.len() > a.article_text.len());
+            if longer {
+                extracted = Ok(amp_article);
+                fetched.tier_used = "amp_page";
+            }
+        }
+    }
+    (fetched, extracted)
 }

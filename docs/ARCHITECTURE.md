@@ -82,6 +82,8 @@ syndicate/
     ├── ingestion/               # Google News URLs, feed ingestion, fuzzy dedupe, discovery
     ├── fetcher/                 # batchexecute resolver, direct fetch + headless browser fallback
     ├── parser/, extraction/     # RSS/Atom parsing, title cleaning, article extraction
+    │                            # (scraper for metadata, dom_smoothie/Readability for the body;
+    │                            #  page text beats a JSON-LD teaser; AMP fallback in ingestion)
     ├── ai/                      # pool, runner, drafting (provider chain), language detection
     ├── media/                   # Image inspection
     ├── renderer/                # card.rs (3-grid HTML -> PNG via Edge/Chrome), fonts.rs

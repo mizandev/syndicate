@@ -14,7 +14,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 
 # Async runtime & HTTP client
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process", "fs", "sync"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "charset"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "charset", "gzip", "brotli", "deflate"] }
 
 # Serialization & configuration
 serde = { version = "1", features = ["derive"] }
@@ -40,6 +40,7 @@ anyhow = "1"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+dom_smoothie = "0.20.0"
 
 [build-dependencies]
 # Embeds the app icon into syndicate.exe on Windows
