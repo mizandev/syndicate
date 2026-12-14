@@ -8,7 +8,7 @@ use gpui_kit::component::{
     ActiveTheme, IconName, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -91,6 +91,8 @@ pub struct NicheEditor {
     form: Form,
     new_term: Entity<InputState>,
     note: Option<SharedString>,
+    /// Redraw while typing, so quick-pick chips and hashtag ideas follow the fields.
+    _input_subs: Vec<Subscription>,
 }
 
 impl EventEmitter<NichesChanged> for NicheEditor {}
@@ -111,6 +113,24 @@ impl NicheEditor {
             source_label: input("Source:"),
         };
         let new_term = input("e.g. \"job circular\" OR নিয়োগ");
+        let input_subs = [
+            &form.name,
+            &form.keywords,
+            &form.country,
+            &form.tone,
+            &form.hashtags,
+            &form.max_hashtags,
+            &form.source_label,
+        ]
+        .into_iter()
+        .map(|input| {
+            cx.subscribe(input, |_, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+        })
+        .collect();
         let mut this = Self {
             db,
             niches: Vec::new(),
@@ -124,6 +144,7 @@ impl NicheEditor {
             form,
             new_term,
             note: None,
+            _input_subs: input_subs,
         };
         this.reload(None, window, cx);
         this
@@ -488,10 +509,106 @@ impl Render for NicheEditor {
                 .label(text)
         };
 
+        // One-click choices under a field. `append` adds to what is there (hashtags).
+        let choices = |id: &'static str,
+                       input: &Entity<InputState>,
+                       options: Vec<(String, String)>,
+                       append: bool,
+                       cx: &mut Context<Self>| {
+            let current = input.read(cx).value().to_string();
+            h_flex().gap_1().flex_wrap().children(options.into_iter().enumerate().map(
+                |(ix, (text, value))| {
+                    let input = input.clone();
+                    let selected = if append {
+                        current.split_whitespace().any(|t| t.eq_ignore_ascii_case(&value))
+                    } else {
+                        current.trim().eq_ignore_ascii_case(&value)
+                    };
+                    Button::new((id, ix))
+                        .xsmall()
+                        .ghost()
+                        .selected(selected)
+                        .label(text)
+                        .on_click(cx.listener(move |_, _, window, cx| {
+                            let value = value.clone();
+                            input.update(cx, |state, cx| {
+                                let now = state.value().to_string();
+                                let next = if !append {
+                                    value
+                                } else if now.split_whitespace().any(|t| t.eq_ignore_ascii_case(&value)) {
+                                    now.split_whitespace()
+                                        .filter(|t| !t.eq_ignore_ascii_case(&value))
+                                        .collect::<Vec<_>>()
+                                        .join(" ")
+                                } else {
+                                    format!("{} {value}", now.trim()).trim().to_string()
+                                };
+                                state.set_value(next, window, cx);
+                            });
+                            cx.notify();
+                        }))
+                },
+            ))
+        };
+
+        let mut countries: Vec<(String, String)> = crate::i18n::edition_countries(&self.target_language)
+            .into_iter()
+            .chain([("BD", "Bangladesh"), ("IN", "India"), ("US", "United States"), ("GB", "United Kingdom")])
+            .map(|(code, name)| (format!("{name} ({code})"), code.to_string()))
+            .collect();
+        countries.dedup_by(|a, b| a.1 == b.1);
+        let mut seen = std::collections::HashSet::new();
+        countries.retain(|c| seen.insert(c.1.clone()));
+        let tones: Vec<(String, String)> = [
+            "clear and factual",
+            "urgent and direct",
+            "bold, standing against injustice",
+            "warm and helpful",
+            "neutral news style",
+        ]
+        .iter()
+        .map(|t| (t.to_string(), t.to_string()))
+        .collect();
+        let source_labels: Vec<(String, String)> = if self.target_language.starts_with("bn") {
+            vec!["সূত্র:", "তথ্যসূত্র:", "Sources:"]
+        } else {
+            vec!["Sources:", "Source:", "Via"]
+        }
+        .into_iter()
+        .map(|t| (t.to_string(), t.to_string()))
+        .collect();
+        let max_tags: Vec<(String, String)> = ["0", "3", "5", "8"]
+            .iter()
+            .map(|n| (n.to_string(), n.to_string()))
+            .collect();
+        // Hashtag ideas from the name and keywords: "job circular" becomes #JobCircular.
+        let tag_ideas: Vec<(String, String)> = {
+            let name = self.form.name.read(cx).value().to_string();
+            let keywords = self.form.keywords.read(cx).value().to_string();
+            let mut tags: Vec<String> = Vec::new();
+            for phrase in std::iter::once(name.as_str()).chain(keywords.split([',', '،', ';'])) {
+                let tag: String = phrase
+                    .split_whitespace()
+                    .map(|w| {
+                        let mut c = w.chars();
+                        c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default()
+                    })
+                    .collect::<String>()
+                    .chars()
+                    .filter(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if tag.chars().count() >= 2 && !tags.contains(&format!("#{tag}")) {
+                    tags.push(format!("#{tag}"));
+                }
+            }
+            tags.into_iter().take(6).map(|t| (t.clone(), t)).collect()
+        };
+
         let details = panel(if editing { "Niche Details" } else { "New Niche" }, cx)
             .child(two_col(
                 field("Name", &self.form.name, cx),
-                field("Country (two letters)", &self.form.country, cx),
+                field("Country (two letters)", &self.form.country, cx)
+                    .child(choices("pick-country", &self.form.country, countries, false, cx)),
             ))
             .child(field("Description", &self.form.description, cx))
             .child(field("Topic keywords", &self.form.keywords, cx))
@@ -500,12 +617,18 @@ impl Render for NicheEditor {
                 cx,
             ))
             .child(two_col(
-                field("Writing tone", &self.form.tone, cx),
-                field("Source line label", &self.form.source_label, cx),
+                field("Writing tone", &self.form.tone, cx)
+                    .child(choices("pick-tone", &self.form.tone, tones, false, cx)),
+                field("Source line label", &self.form.source_label, cx)
+                    .child(choices("pick-source-label", &self.form.source_label, source_labels, false, cx)),
             ))
             .child(two_col(
-                field("Default hashtags", &self.form.hashtags, cx),
-                field("Max hashtags per post", &self.form.max_hashtags, cx),
+                field("Default hashtags", &self.form.hashtags, cx)
+                    .when(!tag_ideas.is_empty(), |this| {
+                        this.child(choices("pick-tag", &self.form.hashtags, tag_ideas, true, cx))
+                    }),
+                field("Max hashtags per post", &self.form.max_hashtags, cx)
+                    .child(choices("pick-max-tags", &self.form.max_hashtags, max_tags, false, cx)),
             ))
             .child(
                 h_flex()

@@ -71,6 +71,42 @@ pub struct NewsEdition {
     pub ceid: &'static str,
 }
 
+/// Countries Google News has an edition for in `lang`, as (code, English name).
+pub fn edition_countries(lang: &str) -> Vec<(&'static str, &'static str)> {
+    let base = lang.split(['-', '_']).next().unwrap_or(lang).to_ascii_lowercase();
+    EDITIONS
+        .iter()
+        .filter(|(l, _)| *l == base)
+        .map(|(_, e)| (e.gl, country_name(e.gl)))
+        .collect()
+}
+
+pub fn country_name(code: &str) -> &'static str {
+    match code {
+        "BD" => "Bangladesh",
+        "IN" => "India",
+        "PK" => "Pakistan",
+        "US" => "United States",
+        "GB" => "United Kingdom",
+        "MY" => "Malaysia",
+        "NG" => "Nigeria",
+        "EG" => "Egypt",
+        "SA" => "Saudi Arabia",
+        "AE" => "UAE",
+        "ES" => "Spain",
+        "MX" => "Mexico",
+        "FR" => "France",
+        "BR" => "Brazil",
+        "DE" => "Germany",
+        "IT" => "Italy",
+        "ID" => "Indonesia",
+        "TR" => "Turkey",
+        "RU" => "Russia",
+        "NP" => "Nepal",
+        _ => "Other",
+    }
+}
+
 /// (language, edition). The first edition listed for a language is its default.
 const EDITIONS: &[(&str, NewsEdition)] = &[
     ("en", NewsEdition { hl: "en-US", gl: "US", ceid: "US:en" }),

@@ -36,6 +36,8 @@ struct Spec {
     help: &'static str,
     kind: Kind,
     default: &'static str,
+    /// One-click choices shown under the field; the box still takes any valid value.
+    presets: &'static [(&'static str, &'static str)],
 }
 
 const GROUPS: &[(&str, &[Spec])] = &[
@@ -48,6 +50,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "Local 24-hour window for automatic posts, e.g. 08-23. 22-06 runs overnight.",
                 kind: Kind::Hours,
                 default: "08-23",
+                presets: &[("Daytime", "08-23"), ("Office hours", "09-18"), ("Evening", "16-23"), ("Overnight", "22-06"), ("All day", "00-24")],
             },
             Spec {
                 key: "scheduler.min_minutes_between_posts",
@@ -55,6 +58,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "Smallest gap between two automatic posts on a Page.",
                 kind: Kind::Int { min: 1, max: 1440 },
                 default: "30",
+                presets: &[("15 min", "15"), ("30 min", "30"), ("1 hour", "60"), ("2 hours", "120")],
             },
             Spec {
                 key: "scheduler.max_posts_per_day",
@@ -62,6 +66,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "Most automatic posts per day. Manual Publish ignores this.",
                 kind: Kind::Int { min: 0, max: 100 },
                 default: "12",
+                presets: &[("4", "4"), ("8", "8"), ("12", "12"), ("24", "24"), ("None", "0")],
             },
             Spec {
                 key: "scheduler.poll_interval_minutes",
@@ -69,6 +74,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "How often the scheduler looks for new stories.",
                 kind: Kind::Int { min: 5, max: 1440 },
                 default: "30",
+                presets: &[("15 min", "15"), ("30 min", "30"), ("1 hour", "60"), ("3 hours", "180")],
             },
             Spec {
                 key: "scheduler.auto_draft",
@@ -76,6 +82,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "After each search, the AI drafts new stories for review.",
                 kind: Kind::Bool,
                 default: "true",
+                presets: &[],
             },
         ],
     ),
@@ -88,6 +95,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "Caps AI calls per run so free-tier limits last the day.",
                 kind: Kind::Int { min: 1, max: 50 },
                 default: "10",
+                presets: &[("3", "3"), ("5", "5"), ("10", "10"), ("20", "20")],
             },
             Spec {
                 key: "ai.bengali_english_bridge",
@@ -95,6 +103,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "For Bengali posts from Bengali sources, translate to English first, then write. Better quality, one extra AI call.",
                 kind: Kind::Bool,
                 default: "true",
+                presets: &[],
             },
         ],
     ),
@@ -107,6 +116,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "How alike two headlines must be to count as one story. Higher merges less.",
                 kind: Kind::Float { min: 0.5, max: 0.99 },
                 default: "0.82",
+                presets: &[("Loose", "0.75"), ("Balanced", "0.82"), ("Strict", "0.90")],
             },
             Spec {
                 key: "dedupe.window_hours",
@@ -114,6 +124,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "How far back new headlines are checked for duplicates.",
                 kind: Kind::Int { min: 1, max: 336 },
                 default: "72",
+                presets: &[("1 day", "24"), ("3 days", "72"), ("1 week", "168")],
             },
             Spec {
                 key: "facebook.update_live_post_on_duplicate",
@@ -121,6 +132,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "When another outlet covers a posted story, add it to that post's sources comment.",
                 kind: Kind::Bool,
                 default: "true",
+                presets: &[],
             },
         ],
     ),
@@ -133,6 +145,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "Change only if Meta retires this version.",
                 kind: Kind::GraphVersion,
                 default: "v26.0",
+                presets: &[("v26.0 (current)", "v26.0")],
             },
             Spec {
                 key: "browser.headless_path",
@@ -140,6 +153,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "Leave empty to find Edge or Chrome automatically.",
                 kind: Kind::OptionalFile,
                 default: "",
+                presets: &[],
             },
             Spec {
                 key: "ai.ollama_base_url",
@@ -147,6 +161,7 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "Only used if you run Ollama yourself. Cloud free tiers are always tried first.",
                 kind: Kind::Url,
                 default: "http://localhost:11434/v1",
+                presets: &[("This PC", "http://localhost:11434/v1")],
             },
         ],
     ),
@@ -331,6 +346,83 @@ impl SettingsPanel {
     }
 }
 
+impl SettingsPanel {
+    /// One-click choices for a setting: its presets, and for the browser the copies of
+    /// Edge or Chrome found on this PC plus a file picker.
+    fn choice_row(&self, spec: &'static Spec, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let input = self.inputs.get(spec.key)?.clone();
+        let current = input.read(cx).value().trim().to_string();
+        let mut choices: Vec<(SharedString, String)> = spec
+            .presets
+            .iter()
+            .map(|(label, value)| ((*label).into(), (*value).to_string()))
+            .collect();
+        let is_file = matches!(spec.kind, Kind::OptionalFile);
+        if is_file {
+            choices.push(("Find automatically".into(), String::new()));
+            if let Some(found) = crate::fetcher::find_local_chromium(None) {
+                let name = if found.to_string_lossy().to_lowercase().contains("edge") {
+                    "Microsoft Edge on this PC"
+                } else {
+                    "Google Chrome on this PC"
+                };
+                choices.push((name.into(), found.to_string_lossy().to_string()));
+            }
+        }
+        if choices.is_empty() {
+            return None;
+        }
+        let key = spec.key;
+        let mut row = h_flex().gap_1().flex_wrap().pt_1();
+        for (ix, (label, value)) in choices.into_iter().enumerate() {
+            let input = input.clone();
+            row = row.child(
+                Button::new(SharedString::from(format!("choice-{key}-{ix}")))
+                    .xsmall()
+                    .ghost()
+                    .selected(current == value)
+                    .label(label)
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        let value = value.clone();
+                        input.update(cx, |state, cx| state.set_value(value, window, cx));
+                        cx.notify();
+                    })),
+            );
+        }
+        if is_file {
+            let input = input.clone();
+            row = row.child(
+                Button::new(SharedString::from(format!("choice-{key}-pick")))
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::FolderOpen)
+                    .label("Choose...")
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        let paths = cx.prompt_for_paths(PathPromptOptions {
+                            files: true,
+                            directories: false,
+                            multiple: false,
+                            prompt: Some("Use this browser".into()),
+                        });
+                        let input = input.clone();
+                        cx.spawn_in(window, async move |_, cx| {
+                            if let Ok(Ok(Some(paths))) = paths.await
+                                && let Some(path) = paths.into_iter().next()
+                            {
+                                let value = path.to_string_lossy().to_string();
+                                let _ = cx.update(|window, cx| {
+                                    input.update(cx, |state, cx| state.set_value(value, window, cx));
+                                });
+                            }
+                        })
+                        .detach();
+                    })),
+            );
+        }
+        Some(row.into_any_element())
+    }
+}
+
 impl Render for SettingsPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let groups = GROUPS.iter().map(|(title, specs)| {
@@ -371,12 +463,15 @@ impl Render for SettingsPanel {
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(spec.help),
-                            ),
+                            )
+                            .when_some(self.choice_row(spec, cx), |this, row| this.child(row)),
                     )
                     .child(control)
             });
+            let rows: Vec<_> = rows.collect();
             crate::ui::views::section_panel(title, cx).children(rows)
         });
+        let groups: Vec<_> = groups.collect();
 
         v_flex()
             .gap_3()
