@@ -107,8 +107,8 @@ impl SyndicateShell {
                 this.ingestion_running = false;
                 let note = match result {
                     Ok(Ok(report)) => format!(
-                        "Ingestion complete: {} feeds, {} items, {} saved, {} duplicates, {} fetch failures, {} feed errors.",
-                        report.feeds_checked, report.items_seen, report.articles_saved,
+                        "Ingestion complete: {} feeds, {} items, {} saved ({} merged into existing stories), {} duplicates, {} fetch failures, {} feed errors.",
+                        report.feeds_checked, report.items_seen, report.articles_saved, report.stories_merged,
                         report.duplicates_skipped, report.article_fetch_failures, report.feed_errors
                     ),
                     Ok(Err(error)) => format!("Ingestion failed: {error}"),

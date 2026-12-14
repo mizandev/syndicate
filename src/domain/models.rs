@@ -197,6 +197,8 @@ pub struct NicheDraft {
     pub rendered_card_path: Option<String>,
     pub source_name: String,
     pub source_url: String,
+    /// Other outlets that reported the same story (merged fuzzy duplicates).
+    pub other_sources: Vec<SourceRef>,
     pub status: DraftStatus,
     pub created_at: String,
 }
@@ -328,4 +330,11 @@ pub struct ApiUsageRecord<'a> {
     pub total_tokens: u32,
     pub latency_ms: u64,
     pub error_msg: Option<&'a str>,
+}
+
+/// A reporting outlet and its article URL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceRef {
+    pub name: String,
+    pub url: String,
 }

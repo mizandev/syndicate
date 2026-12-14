@@ -9,7 +9,7 @@ use rusqlite::{Connection, params};
 use crate::domain::{
     AiKeySummary, AiSecretRecord, ApiUsageRecord, CanonicalArticle, DraftCandidate, DraftStatus, FacebookPage,
     IngestionSource, LlmProvider, LlmTaskSettings, NewDraft, Niche, NicheDraft, NicheSearchTerm,
-    OverviewMetrics, PostMode,
+    OverviewMetrics, PostMode, SourceRef,
 };
 
 const INIT_SQL: &str = include_str!("../../migrations/0001_init.sql");
@@ -17,6 +17,7 @@ const SEARCH_TERMS_SQL: &str = include_str!("../../migrations/0002_niche_search_
 const DEFAULT_TERM_SQL: &str = include_str!("../../migrations/0003_bd_job_syndicate_default.sql");
 const ITEM_NICHES_SQL: &str = include_str!("../../migrations/0004_item_niches_and_drafting.sql");
 const CLOUD_FIRST_SQL: &str = include_str!("../../migrations/0005_cloud_first_provider_chain.sql");
+const FUZZY_DEDUPE_SQL: &str = include_str!("../../migrations/0006_fuzzy_dedupe.sql");
 
 /// Thread-safe handle to Syndicate's local SQLite database.
 pub struct Database {
@@ -92,6 +93,10 @@ impl Database {
         if !Self::migration_applied(conn, "0005_cloud_first_provider_chain")? {
             Self::run_in_transaction(conn, CLOUD_FIRST_SQL)
                 .context("failed to apply cloud-first provider chain migration")?;
+        }
+        if !Self::migration_applied(conn, "0006_fuzzy_dedupe")? {
+            Self::run_in_transaction(conn, FUZZY_DEDUPE_SQL)
+                .context("failed to apply fuzzy dedupe migration")?;
         }
         Ok(())
     }
@@ -531,18 +536,22 @@ impl Database {
                 rendered_card_path: row.get(12)?,
                 source_name: row.get(13)?,
                 source_url: row.get(14)?,
+                other_sources: Vec::new(),
                 status: DraftStatus::from_str_lossy(&status_raw),
                 created_at: row.get(16)?,
             })
         };
 
-        let rows = if let Some(status) = status_filter {
+        let mut rows = if let Some(status) = status_filter {
             stmt.query_map(params![status.as_str(), limit as i64], map_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         } else {
             stmt.query_map(params![limit as i64], map_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
+        for draft in &mut rows {
+            draft.other_sources = Self::duplicate_sources(&conn, draft.canonical_item_id)?;
+        }
 
         Ok(rows)
     }
@@ -826,6 +835,80 @@ impl Database {
         Ok(())
     }
 
+    /// Recent story roots (not themselves duplicates) discovered by a niche, used as the
+    /// comparison set for fuzzy deduplication. Excludes `exclude_hash` (the new item).
+    pub fn recent_story_titles(
+        &self,
+        niche_id: &str,
+        window_hours: i64,
+        exclude_hash: &str,
+    ) -> Result<Vec<(i64, String)>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT c.id, c.title_clean
+             FROM canonical_item_niches l
+             JOIN canonical_items c ON c.id = l.canonical_item_id
+             WHERE l.niche_id = ?1 AND c.parent_id IS NULL AND c.url_hash != ?3
+               AND c.created_at >= datetime('now', printf('-%d hours', ?2))
+             ORDER BY c.created_at DESC
+             LIMIT 1000",
+        )?;
+        let rows = stmt.query_map(params![niche_id, window_hours.max(1), exclude_hash], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Marks the item with `url_hash` as a duplicate of `parent_id`: it is archived (so it
+    /// is never drafted on its own) and recorded in the parent's `child_ids`.
+    pub fn attach_duplicate(&self, url_hash: &str, parent_id: i64, score: f64) -> Result<bool> {
+        let mut conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let tx = conn.transaction()?;
+        let child_id: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM canonical_items WHERE url_hash = ?1 AND id != ?2",
+                params![url_hash, parent_id],
+                |row| row.get(0),
+            )
+            .ok();
+        let Some(child_id) = child_id else {
+            return Ok(false);
+        };
+        tx.execute(
+            "UPDATE canonical_items
+             SET parent_id = ?1, similarity_score = ?2, status = 'archived', updated_at = datetime('now')
+             WHERE id = ?3",
+            params![parent_id, score, child_id],
+        )?;
+        tx.execute(
+            "UPDATE canonical_items
+             SET child_ids = json_insert(COALESCE(NULLIF(child_ids, ''), '[]'), '$[#]', ?1),
+                 updated_at = datetime('now')
+             WHERE id = ?2
+               AND NOT EXISTS (SELECT 1 FROM json_each(COALESCE(NULLIF(child_ids, ''), '[]'))
+                               WHERE value = ?1)",
+            params![child_id, parent_id],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    fn duplicate_sources(conn: &Connection, parent_id: i64) -> Result<Vec<SourceRef>> {
+        let mut stmt = conn.prepare_cached(
+            "SELECT source_name, url_origin FROM canonical_items
+             WHERE parent_id = ?1 ORDER BY created_at ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![parent_id], |row| {
+            Ok(SourceRef {
+                name: row.get(0)?,
+                url: row.get(1)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
     /// Lists connected Facebook Pages (without exposing raw token envelopes).
     pub fn list_facebook_pages(&self) -> Result<Vec<FacebookPage>> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
@@ -946,6 +1029,55 @@ mod tests {
         assert!(db.list_draft_candidates(&niche_id, 10).unwrap().is_empty());
         assert_eq!(db.list_canonical_articles(10).unwrap()[0].status, "routed");
         assert_eq!(db.list_drafts(None, 10).unwrap()[0].post_mode, PostMode::BrandedCard);
+    }
+
+    #[test]
+    fn fuzzy_duplicates_are_archived_under_their_story() {
+        let db = Database::open_in_memory().expect("open memory db");
+        let niche_id = db.list_niches().unwrap()[0].id.clone();
+        for (url, hash, src, title) in [
+            ("https://a.example/1", "h1", "Daily Star", "Govt announces teacher posts"),
+            ("https://b.example/2", "h2", "Prothom Alo", "Teacher posts announced by govt"),
+        ] {
+            db.save_canonical_item(url, hash, src, title, title, Some("Body"), None, None, None, "enriched")
+                .unwrap();
+            db.link_item_to_niche(hash, &niche_id, "google_news").unwrap();
+        }
+        let recent = db.recent_story_titles(&niche_id, 72, "h2").unwrap();
+        assert_eq!(recent.len(), 1);
+        let parent_id = recent[0].0;
+        assert!(db.attach_duplicate("h2", parent_id, 88.0).unwrap());
+        assert!(db.attach_duplicate("h2", parent_id, 88.0).unwrap()); // idempotent
+        assert!(!db.attach_duplicate("h1", parent_id, 88.0).unwrap()); // never self-parent
+
+        // Only the parent story is drafted; the duplicate becomes an extra source.
+        let candidates = db.list_draft_candidates(&niche_id, 10).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].canonical_item_id, parent_id);
+        assert!(db.recent_story_titles(&niche_id, 72, "none").unwrap().len() == 1);
+        let child_ids: String = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT child_ids FROM canonical_items WHERE id=?1", [parent_id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(serde_json::from_str::<Vec<i64>>(&child_ids).unwrap().len(), 1);
+
+        db.insert_draft(&NewDraft {
+            canonical_item_id: parent_id,
+            niche_id,
+            headline: "H".into(),
+            body: "B".into(),
+            social_hook: None,
+            engagement_question: None,
+            hashtags: vec![],
+        })
+        .unwrap();
+        let drafts = db.list_drafts(None, 10).unwrap();
+        assert_eq!(
+            drafts[0].other_sources,
+            vec![SourceRef { name: "Prothom Alo".into(), url: "https://b.example/2".into() }]
+        );
     }
 
     #[test]

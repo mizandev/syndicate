@@ -64,12 +64,14 @@ pub fn resolve_master_key(data_dir: &Path) -> Result<(String, MasterKeySource)> 
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             let key = std::fs::read_to_string(&path)?.trim().to_string();
-            anyhow::ensure!(!key.is_empty(), "vault key file {} is empty", path.display());
+            anyhow::ensure!(
+                !key.is_empty(),
+                "vault key file {} is empty",
+                path.display()
+            );
             Ok((key, MasterKeySource::LocalFile(path)))
         }
-        Err(error) => {
-            Err(error).with_context(|| format!("failed to create {}", path.display()))
-        }
+        Err(error) => Err(error).with_context(|| format!("failed to create {}", path.display())),
     }
 }
 

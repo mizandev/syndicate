@@ -425,6 +425,22 @@ pub fn render_review_gate(
                                     .bg(cx.theme().background)
                                     .child(draft.body.clone()),
                             )
+                            .when(!draft.other_sources.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!(
+                                            "Also reported by: {}",
+                                            draft
+                                                .other_sources
+                                                .iter()
+                                                .map(|s| s.name.as_str())
+                                                .collect::<Vec<_>>()
+                                                .join(", ")
+                                        )),
+                                )
+                            })
                             .when_some(draft.engagement_question.clone(), |this, question| {
                                 this.child(
                                     div()

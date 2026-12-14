@@ -1,3 +1,4 @@
+pub mod dedupe;
 pub mod discovery;
 pub mod google_news;
 
@@ -29,6 +30,8 @@ pub struct IngestionReport {
     pub items_seen: usize,
     pub articles_saved: usize,
     pub duplicates_skipped: usize,
+    /// New articles recognised as the same story from another outlet and merged.
+    pub stories_merged: usize,
     pub article_fetch_failures: usize,
 }
 
@@ -63,7 +66,7 @@ pub async fn run_ingestion_once(
                 &client,
                 &feed_url,
                 &niche.name,
-                Some(&niche.id),
+                Some(niche),
                 "google_news",
                 browser_override,
                 &mut report,
@@ -90,7 +93,10 @@ pub async fn run_ingestion_once(
             &client,
             feed_url,
             &source.name,
-            source.niche_id.as_deref(),
+            source
+                .niche_id
+                .as_deref()
+                .and_then(|id| niches.iter().find(|n| n.id == id)),
             "rss_feed",
             browser_override,
             &mut report,
@@ -107,7 +113,7 @@ async fn ingest_feed(
     client: &reqwest::Client,
     feed_url: &str,
     fallback_source: &str,
-    niche_id: Option<&str>,
+    niche: Option<&Niche>,
     discovered_via: &str,
     browser_override: Option<&str>,
     report: &mut IngestionReport,
@@ -234,8 +240,11 @@ async fn ingest_feed(
             &status,
         )?;
         // Link even when the URL was already known: another niche may have found it first.
-        if let Some(niche_id) = niche_id {
-            db.link_item_to_niche(&url_hash, niche_id, discovered_via)?;
+        if let Some(niche) = niche {
+            db.link_item_to_niche(&url_hash, &niche.id, discovered_via)?;
+            if saved && merge_if_duplicate_story(db, niche, &url_hash, &title_clean)? {
+                report.stories_merged += 1;
+            }
         }
         if saved {
             report.articles_saved += 1;
@@ -244,4 +253,32 @@ async fn ingest_feed(
         }
     }
     Ok(())
+}
+
+/// Compares a newly saved article's title with the niche's recent stories and, on a
+/// fuzzy match, files it under the existing story as an extra source.
+fn merge_if_duplicate_story(
+    db: &crate::db::Database,
+    niche: &Niche,
+    url_hash: &str,
+    title: &str,
+) -> anyhow::Result<bool> {
+    let threshold =
+        dedupe::threshold_from_setting(db.get_setting("dedupe.fuzzy_threshold")?.as_deref());
+    let window_hours = db
+        .get_setting("dedupe.window_hours")?
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(72);
+    let existing = db.recent_story_titles(&niche.id, window_hours, url_hash)?;
+    let stopwords = dedupe::build_stopwords(&niche.topic_keywords);
+    let found = dedupe::find_duplicate(
+        title,
+        existing.iter().map(|(id, t)| (*id, t.as_str())),
+        threshold,
+        &stopwords,
+    );
+    match found {
+        Some((parent_id, score)) => db.attach_duplicate(url_hash, parent_id, score),
+        None => Ok(false),
+    }
 }
