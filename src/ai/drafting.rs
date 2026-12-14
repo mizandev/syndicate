@@ -20,9 +20,6 @@ use crate::domain::{
     ApiUsageRecord, DraftCandidate, LlmProvider, LlmTaskSettings, NewDraft, Niche,
 };
 
-/// Environment variable holding the vault master key used to decrypt stored API keys.
-pub const MASTER_KEY_ENV: &str = "SYNDICATE_MASTER_KEY";
-
 const REWRITE_TASK: &str = "rewrite";
 const DEFAULT_OLLAMA_BASE_URL: &str = "http://localhost:11434/v1";
 const DEFAULT_OLLAMA_MODEL: &str = "llama3.2";
@@ -46,14 +43,6 @@ pub struct DraftingReport {
     /// True when the run stopped because no provider could draft an article.
     pub stopped_early: bool,
     pub last_error: Option<String>,
-}
-
-/// Reads the vault master key from the environment, if set.
-pub fn master_key_from_env() -> Option<String> {
-    std::env::var(MASTER_KEY_ENV)
-        .ok()
-        .map(|k| k.trim().to_string())
-        .filter(|k| !k.is_empty())
 }
 
 /// Builds the account list: the implicit keyless local Ollama account, plus every active
@@ -83,6 +72,12 @@ pub fn load_provider_accounts(db: &Database, master_key: Option<&str>) -> Vec<Pr
     for secret in db.list_ai_secrets().unwrap_or_default() {
         if secret.provider == LlmProvider::Ollama {
             continue; // Local Ollama is keyless and configured through settings.
+        }
+        if secret
+            .rate_limit_reset_at
+            .is_some_and(|until| until > chrono::Utc::now().timestamp_millis())
+        {
+            continue; // Still cooling down from an earlier HTTP 429.
         }
         let api_key = match crate::crypto::decrypt_envelope(&secret.envelope_data, master_key) {
             Ok(key) => key,
@@ -307,6 +302,11 @@ async fn draft_candidate(
                             &account.label,
                             RATE_LIMIT_COOLDOWN_SECS,
                         );
+                        if let Some(id) = account.id {
+                            let until = chrono::Utc::now().timestamp_millis()
+                                + (RATE_LIMIT_COOLDOWN_SECS as i64) * 1000;
+                            let _ = db.set_secret_rate_limit(id, until);
+                        }
                         "rate_limited"
                     } else {
                         "error"
@@ -319,7 +319,7 @@ async fn draft_candidate(
     }
 
     let no_keys = "No Groq, Gemini or Cloudflare API keys are available. Add free-tier keys \
-                   and set SYNDICATE_MASTER_KEY so they can be decrypted";
+                   in AI Providers";
     Err(match (cloud_attempts, last_error) {
         (0, Some(local_error)) => {
             format!("{no_keys}. Local Ollama fallback also failed: {local_error}")
@@ -662,5 +662,20 @@ mod tests {
         assert_eq!(accounts.len(), 2);
         assert_eq!(accounts[1].provider, LlmProvider::Groq);
         assert_eq!(accounts[1].api_key, "gsk_secret_value");
+
+        // A persisted 429 cooldown keeps the key out of the pool until it expires.
+        let id = accounts[1].id.unwrap();
+        let future = chrono::Utc::now().timestamp_millis() + 60_000;
+        db.set_secret_rate_limit(id, future).unwrap();
+        assert_eq!(load_provider_accounts(&db, Some("master")).len(), 1);
+        db.set_secret_rate_limit(id, 0).unwrap();
+        assert!(db.set_ai_secret_active(id, false).unwrap());
+        assert_eq!(load_provider_accounts(&db, Some("master")).len(), 1);
+        let summaries = db.list_ai_key_summaries().unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].masked_id, "gsk_...alue");
+        assert!(!summaries[0].is_active);
+        assert!(db.delete_ai_secret(id).unwrap());
+        assert!(db.list_ai_key_summaries().unwrap().is_empty());
     }
 }

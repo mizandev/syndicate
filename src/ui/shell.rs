@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{AppSnapshot, Route, SyndicateCore};
-use crate::domain::{DraftStatus, NicheSearchTerm};
+use crate::domain::{DraftStatus, LlmProvider, NicheSearchTerm};
 use crate::ui::views;
 
 pub struct SyndicateShell {
@@ -25,6 +25,10 @@ pub struct SyndicateShell {
     selected_draft_id: Option<i64>,
     selected_article_id: Option<i64>,
     query_input: Entity<InputState>,
+    key_name_input: Entity<InputState>,
+    key_value_input: Entity<InputState>,
+    key_account_input: Entity<InputState>,
+    new_key_provider: LlmProvider,
     status_note: Option<SharedString>,
     ingestion_running: bool,
     drafting_running: bool,
@@ -41,6 +45,17 @@ impl SyndicateShell {
             InputState::new(window, cx).placeholder("e.g. \"open source AI\" OR \"local LLM\"")
         });
 
+        let key_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Label, e.g. groq-personal-1"));
+        let key_value_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("Paste API key (stored encrypted)")
+        });
+        let key_account_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Cloudflare account ID (Cloudflare only)")
+        });
+
         let sub = cx.subscribe_in(&query_input, window, |_, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
                 cx.notify();
@@ -55,6 +70,10 @@ impl SyndicateShell {
             selected_draft_id,
             selected_article_id: None,
             query_input,
+            key_name_input,
+            key_value_input,
+            key_account_input,
+            new_key_provider: LlmProvider::Groq,
             status_note: None,
             ingestion_running: false,
             drafting_running: false,
@@ -110,13 +129,13 @@ impl SyndicateShell {
         self.status_note = Some("Generating drafts with the AI provider chain...".into());
         let db = self.core.db.clone();
         let pool = self.core.ai_pool.clone();
+        let master_key = self.core.master_key.clone();
         let runtime = self.core.runtime.handle().clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = runtime
                 .spawn(async move {
-                    let master_key = crate::ai::master_key_from_env();
-                    crate::ai::run_drafting_once(&db, &pool, master_key.as_deref()).await
+                    crate::ai::run_drafting_once(&db, &pool, Some(master_key.as_str())).await
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -147,6 +166,55 @@ impl SyndicateShell {
             });
         })
         .detach();
+    }
+
+    fn save_ai_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let provider = self.new_key_provider;
+        let name = self.key_name_input.read(cx).value().trim().to_string();
+        let api_key = self.key_value_input.read(cx).value().trim().to_string();
+        let account_id = self.key_account_input.read(cx).value().trim().to_string();
+        if api_key.is_empty() {
+            self.status_note = Some("Paste an API key first.".into());
+            cx.notify();
+            return;
+        }
+        if provider == LlmProvider::Cloudflare && account_id.is_empty() {
+            self.status_note = Some("Cloudflare keys need the account ID too.".into());
+            cx.notify();
+            return;
+        }
+        let label = if name.is_empty() {
+            format!(
+                "{}-{}",
+                provider.as_str(),
+                self.snapshot
+                    .ai_keys
+                    .iter()
+                    .filter(|k| k.provider == provider)
+                    .count()
+                    + 1
+            )
+        } else {
+            name
+        };
+        let ext = (!account_id.is_empty()).then(|| serde_json::json!({ "account_id": account_id }));
+        match self.core.db.save_ai_secret(
+            provider,
+            &label,
+            &api_key,
+            self.core.master_key.as_str(),
+            ext.as_ref(),
+        ) {
+            Ok(_) => {
+                for input in [&self.key_name_input, &self.key_value_input, &self.key_account_input] {
+                    input.update(cx, |state, cx| state.set_value("", window, cx));
+                }
+                self.refresh_snapshot(cx);
+                self.status_note = Some(format!("Saved {} key \"{label}\" (encrypted).", provider.as_str()).into());
+            }
+            Err(error) => self.status_note = Some(format!("Could not save key: {error}").into()),
+        }
+        cx.notify();
     }
 
     fn nav_item(
@@ -500,7 +568,58 @@ impl Render for SyndicateShell {
                                 .into_any_element(),
                                 Route::BrandStudio => views::render_brand_studio(cx).into_any_element(),
                                 Route::AiProviders => {
-                                    views::render_ai_providers(&self.snapshot, cx).into_any_element()
+                                    let pick_entity = cx.entity().downgrade();
+                                    let save_entity = cx.entity().downgrade();
+                                    let toggle_entity = cx.entity().downgrade();
+                                    let delete_entity = cx.entity().downgrade();
+                                    views::render_ai_providers(
+                                        &self.snapshot,
+                                        views::AiKeyForm {
+                                            provider: self.new_key_provider,
+                                            name: &self.key_name_input,
+                                            key: &self.key_value_input,
+                                            account: &self.key_account_input,
+                                        },
+                                        move |provider, _, cx| {
+                                            if let Some(view) = pick_entity.upgrade() {
+                                                view.update(cx, |this, cx| {
+                                                    this.new_key_provider = provider;
+                                                    cx.notify();
+                                                });
+                                            }
+                                        },
+                                        move |window, cx| {
+                                            if let Some(view) = save_entity.upgrade() {
+                                                view.update(cx, |this, cx| this.save_ai_key(window, cx));
+                                            }
+                                        },
+                                        move |id, active, _, cx| {
+                                            if let Some(view) = toggle_entity.upgrade() {
+                                                view.update(cx, |this, cx| {
+                                                    let note = match this.core.db.set_ai_secret_active(id, active) {
+                                                        Ok(_) => if active { "Key resumed." } else { "Key paused." }.to_string(),
+                                                        Err(error) => format!("Could not update key: {error}"),
+                                                    };
+                                                    this.refresh_snapshot(cx);
+                                                    this.status_note = Some(note.into());
+                                                });
+                                            }
+                                        },
+                                        move |id, _, cx| {
+                                            if let Some(view) = delete_entity.upgrade() {
+                                                view.update(cx, |this, cx| {
+                                                    let note = match this.core.db.delete_ai_secret(id) {
+                                                        Ok(_) => "Key removed from the vault.".to_string(),
+                                                        Err(error) => format!("Could not remove key: {error}"),
+                                                    };
+                                                    this.refresh_snapshot(cx);
+                                                    this.status_note = Some(note.into());
+                                                });
+                                            }
+                                        },
+                                        cx,
+                                    )
+                                    .into_any_element()
                                 }
                                 Route::FacebookSettings => {
                                     views::render_facebook_settings(&self.snapshot, db_display, cx)

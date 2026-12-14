@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, params};
 
 use crate::domain::{
-    AiSecretRecord, ApiUsageRecord, CanonicalArticle, DraftCandidate, DraftStatus, FacebookPage,
+    AiKeySummary, AiSecretRecord, ApiUsageRecord, CanonicalArticle, DraftCandidate, DraftStatus, FacebookPage,
     IngestionSource, LlmProvider, LlmTaskSettings, NewDraft, Niche, NicheDraft, NicheSearchTerm,
     OverviewMetrics, PostMode,
 };
@@ -711,7 +711,8 @@ impl Database {
     pub fn list_ai_secrets(&self) -> Result<Vec<AiSecretRecord>> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         let mut stmt = conn.prepare(
-            "SELECT id, provider, secret_name, envelope_data, ext_data, usage_count
+            "SELECT id, provider, secret_name, envelope_data, ext_data, usage_count,
+                    rate_limit_reset_at
              FROM system_secrets
              WHERE is_active = 1 AND provider != 'facebook_app'
              ORDER BY id ASC",
@@ -725,6 +726,7 @@ impl Database {
                 envelope_data: row.get(3)?,
                 ext_data: row.get(4)?,
                 usage_count: row.get::<_, i64>(5)?.max(0) as u64,
+                rate_limit_reset_at: row.get(6)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -751,6 +753,67 @@ impl Database {
             params![provider.as_str(), secret_name.trim(), envelope, ext.to_string()],
         )?;
         Ok(conn.last_insert_rowid())
+    }
+
+    /// Lists every stored AI key for the AI Providers screen, without decrypting anything.
+    pub fn list_ai_key_summaries(&self) -> Result<Vec<AiKeySummary>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, provider, secret_name, ext_data, usage_count, is_active,
+                    rate_limit_reset_at, created_at
+             FROM system_secrets
+             WHERE provider NOT IN ('facebook_app', 'ollama')
+             ORDER BY provider ASC, id ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let provider: String = row.get(1)?;
+            let ext: serde_json::Value = row
+                .get::<_, Option<String>>(3)?
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or_default();
+            Ok(AiKeySummary {
+                id: row.get(0)?,
+                provider: LlmProvider::from_str_lossy(&provider),
+                secret_name: row.get(2)?,
+                masked_id: ext["masked_id"].as_str().unwrap_or("***").to_string(),
+                account_id: ext["account_id"].as_str().map(str::to_string),
+                usage_count: row.get::<_, i64>(4)?.max(0) as u64,
+                is_active: row.get::<_, i64>(5)? == 1,
+                rate_limit_reset_at: row.get(6)?,
+                created_at: row.get(7)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Pauses or resumes an AI key without deleting it.
+    pub fn set_ai_secret_active(&self, secret_id: i64, active: bool) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute(
+            "UPDATE system_secrets SET is_active = ?1
+             WHERE id = ?2 AND provider != 'facebook_app'",
+            params![active as i64, secret_id],
+        )? > 0)
+    }
+
+    /// Permanently removes an AI key from the vault.
+    pub fn delete_ai_secret(&self, secret_id: i64) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute(
+            "DELETE FROM system_secrets WHERE id = ?1 AND provider != 'facebook_app'",
+            params![secret_id],
+        )? > 0)
+    }
+
+    /// Persists an HTTP 429 cooldown so it survives restarts and shows in the UI.
+    pub fn set_secret_rate_limit(&self, secret_id: i64, until_epoch_ms: i64) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "UPDATE system_secrets SET rate_limit_reset_at = ?1 WHERE id = ?2",
+            params![until_epoch_ms, secret_id],
+        )?;
+        Ok(())
     }
 
     /// Increments a vault secret's usage counter after a successful call.

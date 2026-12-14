@@ -8,8 +8,9 @@ use directories::ProjectDirs;
 
 use crate::ai::AccountPool;
 use crate::db::Database;
+use crate::crypto::MasterKeySource;
 use crate::domain::{
-    CanonicalArticle, DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft,
+    AiKeySummary, CanonicalArticle, LlmProvider, DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft,
     NicheSearchTerm, OverviewMetrics,
 };
 
@@ -57,6 +58,9 @@ pub struct SyndicateCore {
     pub runtime: tokio::runtime::Runtime,
     /// Shared across drafting runs so HTTP 429 cooldowns persist between runs.
     pub ai_pool: Arc<AccountPool>,
+    /// Master key wrapping every vault secret (never shown in the UI).
+    pub master_key: Arc<String>,
+    pub master_key_source: MasterKeySource,
 }
 
 impl SyndicateCore {
@@ -64,6 +68,7 @@ impl SyndicateCore {
         let data_dir = resolve_data_dir();
         let db_path = data_dir.join("syndicate.db");
         let db = Arc::new(Database::open(&db_path)?);
+        let (master_key, master_key_source) = crate::crypto::resolve_master_key(&data_dir)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .worker_threads(2)
@@ -74,6 +79,8 @@ impl SyndicateCore {
             data_dir,
             runtime,
             ai_pool: Arc::new(AccountPool::new()),
+            master_key: Arc::new(master_key),
+            master_key_source,
         })
     }
 
@@ -101,6 +108,17 @@ impl SyndicateCore {
                 .db
                 .list_canonical_articles(usize::MAX)
                 .unwrap_or_default(),
+            ai_keys: self.db.list_ai_key_summaries().unwrap_or_default(),
+            rewrite_chain: crate::ai::effective_chain(
+                &self
+                    .db
+                    .llm_task_settings(None, "rewrite")
+                    .ok()
+                    .flatten()
+                    .map(|s| s.chain)
+                    .unwrap_or_default(),
+            ),
+            master_key_source: self.master_key_source.describe(),
         }
     }
 }
@@ -114,6 +132,10 @@ pub struct AppSnapshot {
     pub drafts: Vec<NicheDraft>,
     pub pages: Vec<FacebookPage>,
     pub articles: Vec<CanonicalArticle>,
+    pub ai_keys: Vec<AiKeySummary>,
+    /// Effective rewrite chain: free-tier cloud providers first, local Ollama last.
+    pub rewrite_chain: Vec<(LlmProvider, String)>,
+    pub master_key_source: String,
 }
 
 fn resolve_data_dir() -> PathBuf {

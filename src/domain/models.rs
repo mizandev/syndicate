@@ -299,6 +299,22 @@ pub struct AiSecretRecord {
     pub envelope_data: String,
     pub ext_data: Option<String>,
     pub usage_count: u64,
+    /// Unix epoch ms until which the key is cooling down after an HTTP 429.
+    pub rate_limit_reset_at: Option<i64>,
+}
+
+/// Display-safe view of a stored AI key (never contains the key itself).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiKeySummary {
+    pub id: i64,
+    pub provider: LlmProvider,
+    pub secret_name: String,
+    pub masked_id: String,
+    pub account_id: Option<String>,
+    pub usage_count: u64,
+    pub is_active: bool,
+    pub rate_limit_reset_at: Option<i64>,
+    pub created_at: String,
 }
 
 /// One LLM call outcome for the `api_usage` telemetry table.

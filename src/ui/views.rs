@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AppSnapshot;
-use crate::domain::{DraftStatus, NicheDraft};
+use crate::domain::{DraftStatus, LlmProvider, NicheDraft};
 use crate::ingestion::{GoogleNewsModifiers, GoogleNewsOptions, build_google_news_url};
 
 /// Shared metric tile used across Overview and sub-dashboards.
@@ -488,24 +488,149 @@ pub fn render_brand_studio(cx: &App) -> impl IntoElement {
         ))
 }
 
-pub fn render_ai_providers(snapshot: &AppSnapshot, cx: &App) -> impl IntoElement {
-    section_panel("Zero-Cost AI Provider Pool", cx)
-        .child(Label::new(format!(
-            "Configured active keys in encrypted vault: {}",
-            snapshot.metrics.active_ai_keys
-        )))
-        .child(Label::new(
-            "• Local Ollama: http://localhost:11434/v1 ($0, offline-capable)",
-        ))
-        .child(Label::new(
-            "• Groq Free Tier: OpenAI-compatible rotation with HTTP 429 cooldown tracking",
-        ))
-        .child(Label::new(
-            "• Google Gemini Free Tier: OpenAI-compatible v1beta endpoint",
-        ))
-        .child(Label::new(
-            "• Cloudflare Workers AI Free Tier: Account-scoped OpenAI endpoint",
-        ))
+/// Inputs for the "Add AI key" form on the AI Providers screen.
+pub struct AiKeyForm<'a> {
+    pub provider: LlmProvider,
+    pub name: &'a Entity<InputState>,
+    pub key: &'a Entity<InputState>,
+    pub account: &'a Entity<InputState>,
+}
+
+fn provider_label(provider: LlmProvider) -> &'static str {
+    match provider {
+        LlmProvider::Groq => "Groq",
+        LlmProvider::Gemini => "Google Gemini",
+        LlmProvider::Cloudflare => "Cloudflare Workers AI",
+        LlmProvider::Ollama => "Local Ollama",
+        LlmProvider::Openai => "OpenAI",
+        LlmProvider::Custom => "Custom",
+    }
+}
+
+pub fn render_ai_providers(
+    snapshot: &AppSnapshot,
+    form: AiKeyForm<'_>,
+    on_pick_provider: impl Fn(LlmProvider, &mut Window, &mut App) + Clone + 'static,
+    on_save_key: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    on_toggle_key: impl Fn(i64, bool, &mut Window, &mut App) + Clone + 'static,
+    on_delete_key: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let key_count = |provider: LlmProvider| {
+        snapshot
+            .ai_keys
+            .iter()
+            .filter(|k| k.provider == provider && k.is_active)
+            .count()
+    };
+
+    let chain_panel = section_panel("Drafting Order (free-tier cloud first, local last)", cx)
+        .children(snapshot.rewrite_chain.iter().enumerate().map(|(ix, (provider, model))| {
+            let readiness = if *provider == LlmProvider::Ollama {
+                "last resort, only if installed".to_string()
+            } else {
+                match key_count(*provider) {
+                    0 => "no keys yet, skipped".to_string(),
+                    1 => "1 active key".to_string(),
+                    n => format!("{n} active keys, rotated"),
+                }
+            };
+            h_flex()
+                .gap_2()
+                .child(div().font_semibold().child(format!("{}. {}", ix + 1, provider_label(*provider))))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!("{model} • {readiness}")))
+        }));
+
+    let pick = on_pick_provider.clone();
+    let save = on_save_key.clone();
+    let add_panel = section_panel("Add Free-Tier API Key", cx)
+        .child(
+            h_flex().gap_2().children(
+                [LlmProvider::Groq, LlmProvider::Gemini, LlmProvider::Cloudflare]
+                    .into_iter()
+                    .map(|provider| {
+                        let pick = pick.clone();
+                        Button::new(("pick-provider", provider as usize))
+                            .small()
+                            .selected(form.provider == provider)
+                            .label(provider_label(provider))
+                            .on_click(move |_, window, cx| pick(provider, window, cx))
+                    }),
+            ),
+        )
+        .child(Input::new(form.name))
+        .child(Input::new(form.key))
+        .when(form.provider == LlmProvider::Cloudflare, |this| this.child(Input::new(form.account)))
+        .child(
+            Button::new("save-ai-key")
+                .primary()
+                .icon(IconName::Plus)
+                .label(format!("Save {} Key", provider_label(form.provider)))
+                .on_click(move |_, window, cx| save(window, cx)),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(format!("Keys are encrypted with AES-GCM-256 before they touch SQLite. Vault key: {}.", snapshot.master_key_source)),
+        );
+
+    let keys_panel = section_panel("Stored Keys", cx)
+        .when(snapshot.ai_keys.is_empty(), |this| {
+            this.child(Label::new("No keys yet. Add a Groq, Gemini or Cloudflare key above to start drafting."))
+        })
+        .children(snapshot.ai_keys.iter().map(|key| {
+            let id = key.id;
+            let active = key.is_active;
+            let status = match key.rate_limit_reset_at {
+                _ if !active => "paused".to_string(),
+                Some(until) if until > now_ms => format!("cooling down {}s", (until - now_ms + 999) / 1000),
+                _ => "ready".to_string(),
+            };
+            let toggle = on_toggle_key.clone();
+            let delete = on_delete_key.clone();
+            h_flex()
+                .id(("ai-key", id as usize))
+                .justify_between()
+                .items_center()
+                .gap_2()
+                .p_2()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    v_flex()
+                        .child(div().font_semibold().child(format!("{} • {}", provider_label(key.provider), key.secret_name)))
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
+                            "{}{} • used {} times • {}",
+                            key.masked_id,
+                            key.account_id.as_deref().map(|a| format!(" • account {a}")).unwrap_or_default(),
+                            key.usage_count,
+                            status
+                        ))),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new(("toggle-ai-key", id as usize))
+                                .small()
+                                .label(if active { "Pause" } else { "Resume" })
+                                .on_click(move |_, window, cx| toggle(id, !active, window, cx)),
+                        )
+                        .child(
+                            Button::new(("delete-ai-key", id as usize))
+                                .small()
+                                .danger()
+                                .icon(IconName::Delete)
+                                .label("Remove")
+                                .on_click(move |_, window, cx| delete(id, window, cx)),
+                        ),
+                )
+        }));
+
+    v_flex().gap_4().child(chain_panel).child(add_panel).child(keys_panel)
 }
 
 pub fn render_facebook_settings(
