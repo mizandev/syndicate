@@ -36,6 +36,7 @@ pub struct SyndicateShell {
     page_task_running: bool,
     brand_studio: Entity<crate::ui::brand::BrandStudio>,
     niche_editor: Entity<crate::ui::niches::NicheEditor>,
+    settings_panel: Entity<crate::ui::settings::SettingsPanel>,
     article_query: Entity<InputState>,
     article_page: usize,
     _subscriptions: Vec<Subscription>,
@@ -84,6 +85,14 @@ impl SyndicateShell {
             let db = core.db.clone();
             cx.new(|cx| crate::ui::niches::NicheEditor::new(db, window, cx))
         };
+        let settings_panel = {
+            let db = core.db.clone();
+            cx.new(|cx| crate::ui::settings::SettingsPanel::new(db, window, cx))
+        };
+        let settings_sub = cx.subscribe(
+            &settings_panel,
+            |this, _, _: &crate::ui::settings::SettingsSaved, cx| this.refresh_snapshot(cx),
+        );
         let niches_sub = cx.subscribe(
             &niche_editor,
             |this, _, _: &crate::ui::niches::NichesChanged, cx| this.refresh_snapshot(cx),
@@ -108,9 +117,10 @@ impl SyndicateShell {
             page_task_running: false,
             brand_studio,
             niche_editor,
+            settings_panel,
             article_query,
             article_page: 0,
-            _subscriptions: vec![sub, niches_sub],
+            _subscriptions: vec![sub, niches_sub, settings_sub],
         }
     }
 
@@ -427,6 +437,10 @@ impl SyndicateShell {
                 if target == Route::NichesAndFeeds && this.route != target {
                     this.niche_editor
                         .update(cx, |editor, cx| editor.reload(None, window, cx));
+                }
+                if target == Route::FacebookSettings && this.route != target {
+                    this.settings_panel
+                        .update(cx, |panel, cx| panel.reload(window, cx));
                 }
                 if target == Route::BrandStudio && this.route != target {
                     this.brand_studio
@@ -793,7 +807,8 @@ impl Render for SyndicateShell {
                                     let check_entity = cx.entity().downgrade();
                                     let remove_entity = cx.entity().downgrade();
                                     let automation_entity = cx.entity().downgrade();
-                                    views::render_facebook_settings(
+                                    let settings_panel = self.settings_panel.clone();
+                                    v_flex().gap_4().child(views::render_facebook_settings(
                                         &self.snapshot,
                                         db_display,
                                         &self.page_token_input,
@@ -838,7 +853,8 @@ impl Render for SyndicateShell {
                                             }
                                         },
                                         cx,
-                                    )
+                                    ))
+                                    .child(settings_panel)
                                     .into_any_element()
                                 }
                             }),
