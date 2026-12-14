@@ -187,12 +187,7 @@ async fn tick(
     }
 
     let policy = posting_policy(db);
-    let midnight = now
-        .date_naive()
-        .and_hms_opt(0, 0, 0)
-        .and_then(|t| Local.from_local_datetime(&t).single())
-        .unwrap_or(now);
-    let posted_today = db.successful_deliveries_since(&to_sqlite_utc(midnight))?;
+    let posted_today = posts_today(db, now)?;
     let last_post = db
         .last_successful_delivery_at()?
         .and_then(|raw| from_sqlite_utc(&raw));
@@ -217,6 +212,16 @@ async fn tick(
 }
 
 /// SQLite `datetime('now')` strings are UTC `YYYY-MM-DD HH:MM:SS`.
+/// Successful Facebook posts since local midnight.
+pub fn posts_today(db: &Database, now: DateTime<Local>) -> anyhow::Result<usize> {
+    let midnight = now
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .and_then(|t| Local.from_local_datetime(&t).single())
+        .unwrap_or(now);
+    db.successful_deliveries_since(&to_sqlite_utc(midnight))
+}
+
 fn to_sqlite_utc(t: DateTime<Local>) -> String {
     t.with_timezone(&chrono::Utc)
         .format("%Y-%m-%d %H:%M:%S")

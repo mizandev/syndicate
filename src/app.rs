@@ -167,6 +167,8 @@ impl SyndicateCore {
                 .flatten()
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(30),
+            posts_today: crate::scheduler::posts_today(&self.db, chrono::Local::now())
+                .unwrap_or(0),
         }
     }
 }
@@ -188,6 +190,8 @@ pub struct AppSnapshot {
     pub scheduler_summary: Option<String>,
     pub posting_policy: crate::scheduler::PostingPolicy,
     pub poll_interval_minutes: i64,
+    /// Successful Facebook posts since local midnight.
+    pub posts_today: usize,
 }
 
 /// `SYNDICATE_DATA_DIR` points the app at another data folder (a demo or test profile);

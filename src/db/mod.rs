@@ -188,6 +188,7 @@ impl Database {
             drafts_published: count(
                 "SELECT COUNT(*) FROM niche_drafts WHERE status = 'published'",
             )?,
+            drafts_failed: count("SELECT COUNT(*) FROM niche_drafts WHERE status = 'dead_letter'")?,
             connected_pages: count("SELECT COUNT(*) FROM facebook_pages WHERE is_active = 1")?,
             active_ai_keys: count(
                 "SELECT COUNT(*) FROM system_secrets WHERE is_active = 1 AND provider != 'facebook_app'",

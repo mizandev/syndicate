@@ -231,6 +231,8 @@ pub struct OverviewMetrics {
     pub drafts_pending_review: usize,
     pub drafts_approved: usize,
     pub drafts_published: usize,
+    /// Drafts that failed to publish three times.
+    pub drafts_failed: usize,
     pub connected_pages: usize,
     pub active_ai_keys: usize,
 }

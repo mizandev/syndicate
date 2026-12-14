@@ -494,22 +494,27 @@ impl SyndicateShell {
         SidebarMenuItem::new(label)
             .icon(icon)
             .active(self.route == target)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if target == Route::NichesAndFeeds && this.route != target {
-                    this.niche_editor
-                        .update(cx, |editor, cx| editor.reload(None, window, cx));
-                }
-                if target == Route::FacebookSettings && this.route != target {
-                    this.settings_panel
-                        .update(cx, |panel, cx| panel.reload(window, cx));
-                }
-                if target == Route::BrandStudio && this.route != target {
-                    this.brand_studio
-                        .update(cx, |studio, cx| studio.reload(None, window, cx));
-                }
-                this.route = target;
-                cx.notify();
-            }))
+            .on_click(cx.listener(move |this, _, window, cx| this.navigate(target, window, cx)))
+    }
+
+    /// Switches screens, reloading editors that keep their own copy of the data.
+    fn navigate(&mut self, target: Route, window: &mut Window, cx: &mut Context<Self>) {
+        if self.route != target {
+            match target {
+                Route::NichesAndFeeds => self
+                    .niche_editor
+                    .update(cx, |editor, cx| editor.reload(None, window, cx)),
+                Route::FacebookSettings => self
+                    .settings_panel
+                    .update(cx, |panel, cx| panel.reload(window, cx)),
+                Route::BrandStudio => self
+                    .brand_studio
+                    .update(cx, |studio, cx| studio.reload(None, window, cx)),
+                _ => {}
+            }
+        }
+        self.route = target;
+        cx.notify();
     }
 }
 
@@ -708,7 +713,35 @@ impl Render for SyndicateShell {
                             .min_h_0()
                             .overflow_y_scrollbar()
                             .child(match self.route {
-                                Route::Overview => views::render_overview(&self.snapshot, cx).into_any_element(),
+                                Route::Overview => {
+                                    let nav = cx.entity().downgrade();
+                                    let search = cx.entity().downgrade();
+                                    let write = cx.entity().downgrade();
+                                    views::render_overview(
+                                        &self.snapshot,
+                                        views::OverviewActions {
+                                            navigate: move |route, window: &mut Window, cx: &mut App| {
+                                                if let Some(view) = nav.upgrade() {
+                                                    view.update(cx, |this, cx| this.navigate(route, window, cx));
+                                                }
+                                            },
+                                            search: move |_: &mut Window, cx: &mut App| {
+                                                if let Some(view) = search.upgrade() {
+                                                    view.update(cx, |this, cx| this.start_ingestion(cx));
+                                                }
+                                            },
+                                            write: move |_: &mut Window, cx: &mut App| {
+                                                if let Some(view) = write.upgrade() {
+                                                    view.update(cx, |this, cx| this.start_drafting(cx));
+                                                }
+                                            },
+                                            searching: self.ingestion_running,
+                                            writing: self.drafting_running,
+                                        },
+                                        cx,
+                                    )
+                                    .into_any_element()
+                                }
                                 Route::NichesAndFeeds => {
                                     let run_ingestion_entity = cx.entity().downgrade();
                                     let page_entity = cx.entity().downgrade();

@@ -12,7 +12,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::app::AppSnapshot;
+use crate::app::{AppSnapshot, Route};
 use crate::domain::{CanonicalArticle, DraftStatus, LlmProvider};
 
 /// Shared metric tile used across Overview and sub-dashboards.
@@ -60,78 +60,294 @@ pub fn section_panel(title: &'static str, cx: &App) -> Div {
         .child(div().text_sm().font_bold().child(title))
 }
 
-pub fn render_overview(snapshot: &AppSnapshot, cx: &App) -> impl IntoElement {
+/// Overview quick actions; each carries what to do when clicked.
+pub struct OverviewActions<N, S, W> {
+    pub navigate: N,
+    pub search: S,
+    pub write: W,
+    pub searching: bool,
+    pub writing: bool,
+}
+
+pub fn render_overview<N, S, W>(
+    snapshot: &AppSnapshot,
+    actions: OverviewActions<N, S, W>,
+    cx: &App,
+) -> impl IntoElement
+where
+    N: Fn(Route, &mut Window, &mut App) + Clone + 'static,
+    S: Fn(&mut Window, &mut App) + Clone + 'static,
+    W: Fn(&mut Window, &mut App) + Clone + 'static,
+{
     let m = &snapshot.metrics;
+    let policy = &snapshot.posting_policy;
+    let terms_for = |niche_id: &str| {
+        snapshot
+            .search_terms
+            .iter()
+            .filter(|t| t.niche_id == niche_id && t.is_active)
+            .count()
+    };
+    let has_terms = snapshot.niches.iter().any(|n| n.is_active && terms_for(&n.id) > 0);
+
+    // (done, title, how, where to go)
+    let steps: [(bool, &str, &str, Route); 5] = [
+        (
+            m.active_ai_keys > 0,
+            "Add a free AI key",
+            "Groq, Gemini or Cloudflare. Drafts are written with these.",
+            Route::AiProviders,
+        ),
+        (
+            has_terms,
+            "Set up a niche and its search terms",
+            "Pick languages and what to search Google News for.",
+            Route::NichesAndFeeds,
+        ),
+        (
+            m.connected_pages > 0,
+            "Connect a Facebook Page",
+            "Paste a Page access token. It is stored encrypted.",
+            Route::FacebookSettings,
+        ),
+        (
+            m.canonical_items > 0,
+            "Find your first stories",
+            "Click Search Now below, or wait for automation.",
+            Route::NichesAndFeeds,
+        ),
+        (
+            snapshot.scheduler_enabled,
+            "Turn on automation",
+            "Searches, drafts and posts approved drafts on a schedule.",
+            Route::FacebookSettings,
+        ),
+    ];
+    let remaining = steps.iter().filter(|s| !s.0).count();
+
+    let navigate = actions.navigate.clone();
+    let to_review = actions.navigate.clone();
+    let search = actions.search.clone();
+    let write = actions.write.clone();
+
     v_flex()
         .gap_4()
         .child(
             h_flex()
                 .gap_3()
                 .child(stat_card(
-                    "kpi-niches",
-                    "Active Niches",
-                    m.active_niches.to_string(),
-                    "Topic channels configured",
-                    cx,
-                ))
-                .child(stat_card(
-                    "kpi-sources",
-                    "Ingestion Feeds",
-                    m.active_sources.to_string(),
-                    "Google News & RSS streams",
-                    cx,
-                ))
-                .child(stat_card(
                     "kpi-review",
-                    "Pending Review",
+                    "Waiting for review",
                     m.drafts_pending_review.to_string(),
-                    "Drafts waiting in Review Gate",
+                    "Drafts to approve or reject",
                     cx,
                 ))
                 .child(stat_card(
-                    "kpi-published",
-                    "Published to FB",
-                    m.drafts_published.to_string(),
-                    "Delivered at $0 cloud cost",
+                    "kpi-approved",
+                    "Approved",
+                    m.drafts_approved.to_string(),
+                    "Queued for the next posting slot",
+                    cx,
+                ))
+                .child(stat_card(
+                    "kpi-today",
+                    "Posted today",
+                    format!("{} / {}", snapshot.posts_today, policy.max_posts_per_day),
+                    "Automatic posts against the daily cap",
+                    cx,
+                ))
+                .child(stat_card(
+                    "kpi-failed",
+                    "Failed",
+                    m.drafts_failed.to_string(),
+                    "Gave up after 3 tries; see Review Gate",
                     cx,
                 )),
         )
+        .when(remaining > 0, |this| {
+            this.child(
+                section_panel("Get Set Up", cx)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("{} of {} steps left.", remaining, steps.len())),
+                    )
+                    .children(steps.into_iter().enumerate().map(|(ix, (done, title, how, route))| {
+                        let go = navigate.clone();
+                        h_flex()
+                            .gap_3()
+                            .items_center()
+                            .child(if done {
+                                Icon::new(IconName::CircleCheck)
+                                    .text_color(cx.theme().success)
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .size_4()
+                                    .flex_shrink_0()
+                                    .rounded_full()
+                                    .border_2()
+                                    .border_color(cx.theme().muted_foreground)
+                                    .into_any_element()
+                            })
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .when(done, |d| d.text_color(cx.theme().muted_foreground))
+                                            .child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(how),
+                                    ),
+                            )
+                            .when(!done, |row| {
+                                row.child(
+                                    Button::new(("setup-go", ix))
+                                        .xsmall()
+                                        .label("Open")
+                                        .icon(IconName::ArrowRight)
+                                        .on_click(move |_, window, cx| go(route, window, cx)),
+                                )
+                            })
+                    })),
+            )
+        })
         .child(
-            section_panel("Zero-Cost Local Stack Status", cx)
-                .child(Label::new("• Database: Local SQLite (WAL mode) — $0/month"))
-                .child(Label::new("• Media & Cards: Local disk + direct Facebook binary multipart upload — $0/month"))
-                .child(Label::new("• Scraper / WAF / Renderer: Direct reqwest + local headless Edge/Chrome — $0/month"))
-                .child(Label::new("• AI Inference: Local Ollama + rotated free-tier Groq / Gemini / Cloudflare keys — $0/month")),
+            section_panel("Today", cx)
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("overview-search")
+                                .small()
+                                .icon(IconName::RefreshCw)
+                                .label(if actions.searching { "Searching..." } else { "Search Now" })
+                                .disabled(actions.searching)
+                                .on_click(move |_, window, cx| search(window, cx)),
+                        )
+                        .child(
+                            Button::new("overview-write")
+                                .small()
+                                .icon(IconName::Bot)
+                                .label(if actions.writing { "Writing..." } else { "Write Drafts" })
+                                .disabled(actions.writing || m.active_ai_keys == 0)
+                                .on_click(move |_, window, cx| write(window, cx)),
+                        )
+                        .child(
+                            Button::new("overview-review")
+                                .small()
+                                .primary()
+                                .icon(IconName::Inbox)
+                                .label(match m.drafts_pending_review {
+                                    0 => "Open Review Gate".to_string(),
+                                    1 => "Review 1 Draft".to_string(),
+                                    n => format!("Review {n} Drafts"),
+                                })
+                                .on_click(move |_, window, cx| to_review(Route::ReviewGate, window, cx)),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(if snapshot.scheduler_enabled {
+                            format!(
+                                "Automation is on: searching every {} minutes, posting between {:02}:00 and {:02}:00, at least {} minutes apart.",
+                                snapshot.poll_interval_minutes,
+                                policy.window_start_hour,
+                                policy.window_end_hour,
+                                policy.min_gap_minutes
+                            )
+                        } else {
+                            "Automation is off. Nothing is searched or posted unless you click.".to_string()
+                        }),
+                )
+                .when_some(snapshot.scheduler_summary.clone(), |this, summary| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("Last automatic run: {summary}")),
+                    )
+                }),
         )
         .child(
-            section_panel("Active Niche Channels", cx).children(
-                snapshot.niches.iter().enumerate().map(|(ix, niche)| {
+            section_panel("Niches", cx)
+                .when(snapshot.niches.is_empty(), |this| {
+                    this.child(Label::new("No niches yet. Create one in Niches & Feeds."))
+                })
+                .children(snapshot.niches.iter().enumerate().map(|(ix, niche)| {
+                    let page = snapshot
+                        .pages
+                        .iter()
+                        .find(|p| p.niche_id.as_deref() == Some(niche.id.as_str()) && p.is_active)
+                        .map(|p| p.page_name.clone());
+                    let searches = crate::i18n::effective_fetch_languages(
+                        &niche.fetch_languages,
+                        &niche.target_language,
+                    )
+                    .iter()
+                    .map(|c| crate::i18n::language_name(c))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                     h_flex()
                         .id(("overview-niche", ix))
-                        .justify_between()
+                        .gap_3()
                         .p_2()
                         .rounded(cx.theme().radius)
                         .border_1()
                         .border_color(cx.theme().border)
                         .child(
                             v_flex()
-                                .gap_1()
-                                .child(div().font_semibold().child(niche.name.clone()))
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(div().font_semibold().child(if niche.is_active {
+                                    niche.name.clone()
+                                } else {
+                                    format!("{} (paused)", niche.name)
+                                }))
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(format!(
-                                            "lang: {} • tone: {} • hashtags: {}",
-                                            niche.target_language,
-                                            niche.tone_style,
-                                            niche.default_hashtags.join(" ")
+                                            "Posts in {} • searches in {} • {}",
+                                            crate::i18n::language_name(&niche.target_language),
+                                            if searches.is_empty() { "nothing yet".to_string() } else { searches },
+                                            match terms_for(&niche.id) {
+                                                1 => "1 search term".to_string(),
+                                                n => format!("{n} search terms"),
+                                            }
                                         )),
                                 ),
                         )
-                        .child(Icon::new(IconName::CircleCheck).text_color(cx.theme().primary))
-                }),
-            ),
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if page.is_some() {
+                                    cx.theme().foreground
+                                } else {
+                                    cx.theme().muted_foreground
+                                })
+                                .child(page.unwrap_or_else(|| "No Page connected".to_string())),
+                        )
+                })),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child("Runs entirely on this PC: local database, local card rendering with Edge or Chrome, free-tier AI. No monthly cost."),
         )
 }
 
