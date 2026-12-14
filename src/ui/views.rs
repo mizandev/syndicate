@@ -1,6 +1,6 @@
 //! Reusable UI panels and views for Syndicate's six workstations.
 
-use gpui_kit::base::{Selectable, StyledExt};
+use gpui_kit::base::{Disableable, Selectable, StyledExt};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -329,10 +329,13 @@ pub fn render_niches_and_feeds(
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_review_gate(
     snapshot: &AppSnapshot,
     selected_draft_id: Option<i64>,
-    on_select: impl Fn(i64) + Clone + 'static,
+    drafting_running: bool,
+    on_generate: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    on_select: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
     on_approve: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
     on_reject: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
@@ -358,13 +361,23 @@ pub fn render_review_gate(
                     "Review Queue ({})",
                     snapshot.drafts.len()
                 )))
+                .child({
+                    let generate = on_generate.clone();
+                    Button::new("generate-drafts")
+                        .small()
+                        .primary()
+                        .icon(IconName::Bot)
+                        .label(if drafting_running { "Generating Drafts..." } else { "Generate Drafts" })
+                        .disabled(drafting_running)
+                        .on_click(move |_, window, cx| generate(window, cx))
+                })
                 .when(snapshot.drafts.is_empty(), |this| {
                     this.child(
                         div()
                             .p_4()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("No pending drafts yet. Configure a Niche feed and run ingestion to populate Review Gate."),
+                            .child("No pending drafts yet. Run ingestion in Niches & Feeds, then Generate Drafts to rewrite new articles with local Ollama or your free-tier keys."),
                     )
                 })
                 .children(snapshot.drafts.iter().map(|draft| {
@@ -375,7 +388,7 @@ pub fn render_review_gate(
                         .small()
                         .selected(is_selected)
                         .label(draft.headline.clone())
-                        .on_click(move |_, _, _| select_cb(draft_id))
+                        .on_click(move |_, window, cx| select_cb(draft_id, window, cx))
                 })),
         )
         .child(
@@ -402,6 +415,9 @@ pub fn render_review_gate(
                                         draft.niche_name, draft.source_name, draft.post_mode
                                     )),
                             )
+                            .when_some(draft.social_hook.clone(), |this, hook| {
+                                this.child(div().font_semibold().child(hook))
+                            })
                             .child(
                                 div()
                                     .p_3()
@@ -409,6 +425,24 @@ pub fn render_review_gate(
                                     .bg(cx.theme().background)
                                     .child(draft.body.clone()),
                             )
+                            .when_some(draft.engagement_question.clone(), |this, question| {
+                                this.child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!("Question: {question}")),
+                                )
+                            })
+                            .when(!draft.hashtags.is_empty(), |this| {
+                                this.child(div().text_xs().child(
+                                    draft
+                                        .hashtags
+                                        .iter()
+                                        .map(|t| format!("#{t}"))
+                                        .collect::<Vec<_>>()
+                                        .join(" "),
+                                ))
+                            })
                             .child(
                                 h_flex()
                                     .gap_2()

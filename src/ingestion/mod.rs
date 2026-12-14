@@ -63,6 +63,8 @@ pub async fn run_ingestion_once(
                 &client,
                 &feed_url,
                 &niche.name,
+                Some(&niche.id),
+                "google_news",
                 browser_override,
                 &mut report,
             )
@@ -88,6 +90,8 @@ pub async fn run_ingestion_once(
             &client,
             feed_url,
             &source.name,
+            source.niche_id.as_deref(),
+            "rss_feed",
             browser_override,
             &mut report,
         )
@@ -97,11 +101,14 @@ pub async fn run_ingestion_once(
     Ok(report)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn ingest_feed(
     db: &crate::db::Database,
     client: &reqwest::Client,
     feed_url: &str,
     fallback_source: &str,
+    niche_id: Option<&str>,
+    discovered_via: &str,
     browser_override: Option<&str>,
     report: &mut IngestionReport,
 ) -> anyhow::Result<()> {
@@ -226,6 +233,10 @@ async fn ingest_feed(
             Some(&fetch_tier),
             &status,
         )?;
+        // Link even when the URL was already known: another niche may have found it first.
+        if let Some(niche_id) = niche_id {
+            db.link_item_to_niche(&url_hash, niche_id, discovered_via)?;
+        }
         if saved {
             report.articles_saved += 1;
         } else {

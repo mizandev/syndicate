@@ -255,3 +255,61 @@ pub struct CanonicalArticle {
     pub status: String,
     pub created_at: String,
 }
+
+/// An article linked to a niche that has no draft for that niche yet.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DraftCandidate {
+    pub canonical_item_id: i64,
+    pub niche_id: String,
+    pub url: String,
+    pub source_name: String,
+    pub title: String,
+    pub content: String,
+}
+
+/// Provider fallback chain and sampling settings for one LLM task.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LlmTaskSettings {
+    pub task: String,
+    /// Ordered `(provider, model)` pairs: primary, fallback, fallback2.
+    pub chain: Vec<(LlmProvider, String)>,
+    pub temperature: f32,
+    pub max_tokens: u32,
+    pub timeout_seconds: f64,
+}
+
+/// AI-generated draft content ready to be stored for Review Gate.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewDraft {
+    pub canonical_item_id: i64,
+    pub niche_id: String,
+    pub headline: String,
+    pub body: String,
+    pub social_hook: Option<String>,
+    pub engagement_question: Option<String>,
+    pub hashtags: Vec<String>,
+}
+
+/// One row of `system_secrets` for an AI provider (envelope still encrypted).
+#[derive(Debug, Clone)]
+pub struct AiSecretRecord {
+    pub id: i64,
+    pub provider: LlmProvider,
+    pub secret_name: String,
+    pub envelope_data: String,
+    pub ext_data: Option<String>,
+    pub usage_count: u64,
+}
+
+/// One LLM call outcome for the `api_usage` telemetry table.
+#[derive(Debug, Clone)]
+pub struct ApiUsageRecord<'a> {
+    pub niche_id: Option<&'a str>,
+    pub provider: LlmProvider,
+    pub model: &'a str,
+    pub operation: &'a str,
+    pub status: &'a str,
+    pub total_tokens: u32,
+    pub latency_ms: u64,
+    pub error_msg: Option<&'a str>,
+}

@@ -27,6 +27,7 @@ pub struct SyndicateShell {
     query_input: Entity<InputState>,
     status_note: Option<SharedString>,
     ingestion_running: bool,
+    drafting_running: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -56,6 +57,7 @@ impl SyndicateShell {
             query_input,
             status_note: None,
             ingestion_running: false,
+            drafting_running: false,
             _subscriptions: vec![sub],
         }
     }
@@ -98,6 +100,53 @@ impl SyndicateShell {
                 cx.notify();
             });
         }).detach();
+    }
+
+    fn start_drafting(&mut self, cx: &mut Context<Self>) {
+        if self.drafting_running {
+            return;
+        }
+        self.drafting_running = true;
+        self.status_note = Some("Generating drafts with the AI provider chain...".into());
+        let db = self.core.db.clone();
+        let pool = self.core.ai_pool.clone();
+        let runtime = self.core.runtime.handle().clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = runtime
+                .spawn(async move {
+                    let master_key = crate::ai::master_key_from_env();
+                    crate::ai::run_drafting_once(&db, &pool, master_key.as_deref()).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.drafting_running = false;
+                let note = match result {
+                    Ok(Ok(report)) if report.candidates == 0 => {
+                        "No new articles to draft. Run ingestion first.".to_string()
+                    }
+                    Ok(Ok(report)) => {
+                        let mut note = format!(
+                            "Drafting complete: {} of {} articles drafted.",
+                            report.drafted, report.candidates
+                        );
+                        if let Some(error) = report.last_error {
+                            note.push_str(&format!(" Stopped early: {error}"));
+                        }
+                        note
+                    }
+                    Ok(Err(error)) => format!("Drafting failed: {error}"),
+                    Err(error) => format!("Drafting task failed: {error}"),
+                };
+                this.snapshot = this.core.snapshot();
+                if this.selected_draft_id.is_none() {
+                    this.selected_draft_id = this.snapshot.drafts.first().map(|d| d.id);
+                }
+                this.status_note = Some(note.into());
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn nav_item(
@@ -180,6 +229,8 @@ impl Render for SyndicateShell {
         let entity_reject = entity_handle.clone();
         let entity_select_article = entity_handle.clone();
         let entity_open_article = entity_handle.clone();
+        let entity_generate = entity_handle.clone();
+        let entity_select_draft = entity_handle.clone();
 
         h_flex()
             .size_full()
@@ -406,8 +457,19 @@ impl Render for SyndicateShell {
                                 Route::ReviewGate => views::render_review_gate(
                                     &self.snapshot,
                                     self.selected_draft_id,
-                                    move |id| {
-                                        let _ = id;
+                                    self.drafting_running,
+                                    move |_, cx| {
+                                        if let Some(view) = entity_generate.upgrade() {
+                                            view.update(cx, |this, cx| this.start_drafting(cx));
+                                        }
+                                    },
+                                    move |id, _, cx| {
+                                        if let Some(view) = entity_select_draft.upgrade() {
+                                            view.update(cx, |this, cx| {
+                                                this.selected_draft_id = Some(id);
+                                                cx.notify();
+                                            });
+                                        }
                                     },
                                     move |id, _, cx| {
                                         if let Some(view) = entity_approve.upgrade() {

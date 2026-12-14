@@ -6,6 +6,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use directories::ProjectDirs;
 
+use crate::ai::AccountPool;
 use crate::db::Database;
 use crate::domain::{
     CanonicalArticle, DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft,
@@ -54,6 +55,8 @@ pub struct SyndicateCore {
     pub db: Arc<Database>,
     pub data_dir: PathBuf,
     pub runtime: tokio::runtime::Runtime,
+    /// Shared across drafting runs so HTTP 429 cooldowns persist between runs.
+    pub ai_pool: Arc<AccountPool>,
 }
 
 impl SyndicateCore {
@@ -70,6 +73,7 @@ impl SyndicateCore {
             db,
             data_dir,
             runtime,
+            ai_pool: Arc::new(AccountPool::new()),
         })
     }
 

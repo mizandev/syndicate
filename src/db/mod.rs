@@ -7,13 +7,15 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, params};
 
 use crate::domain::{
-    CanonicalArticle, DraftStatus, FacebookPage, IngestionSource, Niche, NicheDraft,
-    NicheSearchTerm, OverviewMetrics, PostMode,
+    AiSecretRecord, ApiUsageRecord, CanonicalArticle, DraftCandidate, DraftStatus, FacebookPage,
+    IngestionSource, LlmProvider, LlmTaskSettings, NewDraft, Niche, NicheDraft, NicheSearchTerm,
+    OverviewMetrics, PostMode,
 };
 
 const INIT_SQL: &str = include_str!("../../migrations/0001_init.sql");
 const SEARCH_TERMS_SQL: &str = include_str!("../../migrations/0002_niche_search_terms.sql");
 const DEFAULT_TERM_SQL: &str = include_str!("../../migrations/0003_bd_job_syndicate_default.sql");
+const ITEM_NICHES_SQL: &str = include_str!("../../migrations/0004_item_niches_and_drafting.sql");
 
 /// Thread-safe handle to Syndicate's local SQLite database.
 pub struct Database {
@@ -80,16 +82,35 @@ impl Database {
             |row| row.get(0),
         )?;
         if !default_term_migration_applied {
-            conn.execute_batch("BEGIN IMMEDIATE;")?;
-            match conn.execute_batch(DEFAULT_TERM_SQL) {
-                Ok(()) => conn.execute_batch("COMMIT;")?,
-                Err(error) => {
-                    let _ = conn.execute_batch("ROLLBACK;");
-                    return Err(error.into());
-                }
-            }
+            Self::run_in_transaction(conn, DEFAULT_TERM_SQL)?;
+        }
+        if !Self::migration_applied(conn, "0004_item_niches_and_drafting")? {
+            Self::run_in_transaction(conn, ITEM_NICHES_SQL)
+                .context("failed to apply item-niche/drafting migration")?;
         }
         Ok(())
+    }
+
+    fn migration_applied(conn: &Connection, version: &str) -> Result<bool> {
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM app_migrations WHERE version=?1)",
+            params![version],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn run_in_transaction(conn: &Connection, sql: &str) -> Result<()> {
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        match conn.execute_batch(sql) {
+            Ok(()) => {
+                conn.execute_batch("COMMIT;")?;
+                Ok(())
+            }
+            Err(error) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(error.into())
+            }
+        }
     }
 
     pub fn db_path(&self) -> Option<&Path> {
@@ -374,8 +395,6 @@ impl Database {
             .map_err(Into::into)
     }
 
-    /// Lists drafts filtered optionally by status (or all when `status_filter` is `None`).
-
     /// Persists a discovered article once per canonical URL. Returns true only for a new row.
     pub fn save_canonical_item(
         &self,
@@ -453,6 +472,7 @@ impl Database {
             .map_err(Into::into)
     }
 
+    /// Lists drafts filtered optionally by status (or all when `status_filter` is `None`).
     pub fn list_drafts(
         &self,
         status_filter: Option<DraftStatus>,
@@ -539,6 +559,205 @@ impl Database {
         Ok(())
     }
 
+    /// Records that an article (identified by its URL hash) was discovered by a niche.
+    /// Safe to call repeatedly, including for articles that were already saved.
+    pub fn link_item_to_niche(&self, url_hash: &str, niche_id: &str, via: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute(
+            "INSERT OR IGNORE INTO canonical_item_niches (canonical_item_id, niche_id, discovered_via)
+             SELECT id, ?2, ?3 FROM canonical_items WHERE url_hash = ?1",
+            params![url_hash, niche_id, via],
+        )? > 0)
+    }
+
+    /// Lists articles linked to `niche_id` that have usable text and no draft for that
+    /// niche yet, oldest first so the queue drains in discovery order.
+    pub fn list_draft_candidates(&self, niche_id: &str, limit: usize) -> Result<Vec<DraftCandidate>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT c.id, l.niche_id, c.url_origin, c.source_name, c.title_clean, c.full_content
+             FROM canonical_item_niches l
+             JOIN canonical_items c ON c.id = l.canonical_item_id
+             WHERE l.niche_id = ?1
+               AND c.status IN ('new', 'enriched', 'routed')
+               AND length(trim(COALESCE(c.full_content, ''))) > 0
+               AND NOT EXISTS (
+                   SELECT 1 FROM niche_drafts d
+                   WHERE d.canonical_item_id = c.id AND d.niche_id = l.niche_id
+               )
+             ORDER BY c.created_at ASC, c.id ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![niche_id, limit.min(i64::MAX as usize) as i64], |row| {
+            let raw: String = row.get(5)?;
+            let content = if (raw.contains('<') && raw.contains('>')) || raw.contains("&lt;") {
+                crate::parser::rss::summary_to_plain_text(&raw)
+            } else {
+                raw
+            };
+            Ok(DraftCandidate {
+                canonical_item_id: row.get(0)?,
+                niche_id: row.get(1)?,
+                url: row.get(2)?,
+                source_name: row.get(3)?,
+                title: row.get(4)?,
+                content,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Loads the provider chain for an LLM task, preferring a niche-specific override
+    /// over the global default.
+    pub fn llm_task_settings(&self, niche_id: Option<&str>, task: &str) -> Result<Option<LlmTaskSettings>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT primary_provider, primary_model, fallback_provider, fallback_model,
+                    fallback2_provider, fallback2_model, temperature, max_tokens, timeout_seconds
+             FROM llm_task_settings
+             WHERE task = ?1 AND is_active = 1 AND (niche_id = ?2 OR niche_id IS NULL)
+             ORDER BY (niche_id IS NULL) ASC, id ASC
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![task, niche_id])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let mut chain = Vec::new();
+        for (p, m) in [(0, 1), (2, 3), (4, 5)] {
+            let provider: Option<String> = row.get(p)?;
+            let model: Option<String> = row.get(m)?;
+            if let (Some(provider), Some(model)) = (provider, model)
+                && !model.trim().is_empty()
+            {
+                chain.push((LlmProvider::from_str_lossy(&provider), model.trim().to_string()));
+            }
+        }
+        Ok(Some(LlmTaskSettings {
+            task: task.to_string(),
+            chain,
+            temperature: row.get::<_, f64>(6)? as f32,
+            max_tokens: row.get::<_, i64>(7)?.clamp(64, 32_768) as u32,
+            timeout_seconds: row.get(8)?,
+        }))
+    }
+
+    /// Stores a new AI draft for Review Gate and marks its article as routed.
+    /// Returns `None` when a draft for this article and niche already exists.
+    pub fn insert_draft(&self, draft: &NewDraft) -> Result<Option<i64>> {
+        let mut conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let tx = conn.transaction()?;
+        let changed = tx.execute(
+            "INSERT OR IGNORE INTO niche_drafts
+             (canonical_item_id, niche_id, facebook_page_id, headline, body, social_hook,
+              engagement_question, hashtags, post_mode, status)
+             VALUES (?1, ?2,
+                     (SELECT id FROM facebook_pages WHERE niche_id = ?2 AND is_active = 1
+                      ORDER BY created_at ASC LIMIT 1),
+                     ?3, ?4, ?5, ?6, ?7,
+                     COALESCE((SELECT post_mode FROM niche_branding WHERE niche_id = ?2), 'branded_card'),
+                     'drafted')",
+            params![
+                draft.canonical_item_id,
+                draft.niche_id,
+                draft.headline,
+                draft.body,
+                draft.social_hook,
+                draft.engagement_question,
+                serde_json::to_string(&draft.hashtags)?,
+            ],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "UPDATE canonical_items SET status = 'routed', updated_at = datetime('now')
+             WHERE id = ?1 AND status IN ('new', 'enriched')",
+            params![draft.canonical_item_id],
+        )?;
+        tx.commit()?;
+        Ok(Some(id))
+    }
+
+    /// Appends one LLM call to the `api_usage` telemetry table.
+    pub fn record_api_usage(&self, usage: &ApiUsageRecord<'_>) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "INSERT INTO api_usage (niche_id, provider, model, operation, status, tokens_out,
+                                    latency_ms, error_msg)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                usage.niche_id,
+                usage.provider.as_str(),
+                usage.model,
+                usage.operation,
+                usage.status,
+                usage.total_tokens as i64,
+                usage.latency_ms.min(i64::MAX as u64) as i64,
+                usage.error_msg.map(|e| e.chars().take(1000).collect::<String>()),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Lists active AI provider secrets (still encrypted) for the account pool.
+    pub fn list_ai_secrets(&self) -> Result<Vec<AiSecretRecord>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, provider, secret_name, envelope_data, ext_data, usage_count
+             FROM system_secrets
+             WHERE is_active = 1 AND provider != 'facebook_app'
+             ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let provider: String = row.get(1)?;
+            Ok(AiSecretRecord {
+                id: row.get(0)?,
+                provider: LlmProvider::from_str_lossy(&provider),
+                secret_name: row.get(2)?,
+                envelope_data: row.get(3)?,
+                ext_data: row.get(4)?,
+                usage_count: row.get::<_, i64>(5)?.max(0) as u64,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Encrypts and stores an AI provider API key in the vault. Returns its row ID.
+    pub fn save_ai_secret(
+        &self,
+        provider: LlmProvider,
+        secret_name: &str,
+        api_key: &str,
+        master_key: &str,
+        ext_data: Option<&serde_json::Value>,
+    ) -> Result<i64> {
+        anyhow::ensure!(!api_key.trim().is_empty(), "API key cannot be empty");
+        let envelope = crate::crypto::encrypt_envelope(api_key.trim(), master_key)?;
+        let mut ext = ext_data.cloned().unwrap_or_else(|| serde_json::json!({}));
+        ext["masked_id"] = serde_json::Value::String(crate::crypto::mask_credential(api_key));
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "INSERT INTO system_secrets (provider, secret_name, envelope_data, ext_data)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![provider.as_str(), secret_name.trim(), envelope, ext.to_string()],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Increments a vault secret's usage counter after a successful call.
+    pub fn increment_secret_usage(&self, secret_id: i64) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "UPDATE system_secrets SET usage_count = usage_count + 1 WHERE id = ?1",
+            params![secret_id],
+        )?;
+        Ok(())
+    }
+
     /// Lists connected Facebook Pages (without exposing raw token envelopes).
     pub fn list_facebook_pages(&self) -> Result<Vec<FacebookPage>> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
@@ -600,6 +819,62 @@ mod tests {
                 .is_empty(),
             "startup migrations must not recreate a removed search term"
         );
+    }
+
+    #[test]
+    fn relaunch_keeps_one_global_llm_setting_per_task() {
+        let db = Database::open_in_memory().expect("open memory db");
+        {
+            let conn = db.conn.lock().expect("sqlite mutex poisoned");
+            // Simulate several app launches: INIT_SQL re-runs its seed inserts each time.
+            for _ in 0..3 {
+                conn.execute_batch(INIT_SQL).unwrap();
+                Database::apply_migrations(&conn).unwrap();
+            }
+            let rewrites: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM llm_task_settings WHERE niche_id IS NULL AND task='rewrite'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(rewrites, 1);
+        }
+        let settings = db.llm_task_settings(Some("niche-tech-ai"), "rewrite").unwrap().unwrap();
+        assert_eq!(settings.chain.len(), 3);
+        assert_eq!(settings.chain[2].0, LlmProvider::Ollama);
+    }
+
+    #[test]
+    fn draft_candidates_follow_niche_links_and_existing_drafts() {
+        let db = Database::open_in_memory().expect("open memory db");
+        let niche_id = db.list_niches().unwrap()[0].id.clone();
+        db.save_canonical_item(
+            "https://example.com/x", "hash-x", "Src", "T", "T", Some("<p>Body &amp; more</p>"),
+            None, None, None, "enriched",
+        )
+        .unwrap();
+        assert!(db.list_draft_candidates(&niche_id, 10).unwrap().is_empty());
+        assert!(db.link_item_to_niche("hash-x", &niche_id, "google_news").unwrap());
+        assert!(!db.link_item_to_niche("hash-x", &niche_id, "google_news").unwrap());
+        let candidates = db.list_draft_candidates(&niche_id, 10).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].content, "Body & more");
+
+        let draft = NewDraft {
+            canonical_item_id: candidates[0].canonical_item_id,
+            niche_id: niche_id.clone(),
+            headline: "H".into(),
+            body: "B".into(),
+            social_hook: None,
+            engagement_question: None,
+            hashtags: vec![],
+        };
+        assert!(db.insert_draft(&draft).unwrap().is_some());
+        assert!(db.insert_draft(&draft).unwrap().is_none());
+        assert!(db.list_draft_candidates(&niche_id, 10).unwrap().is_empty());
+        assert_eq!(db.list_canonical_articles(10).unwrap()[0].status, "routed");
+        assert_eq!(db.list_drafts(None, 10).unwrap()[0].post_mode, PostMode::BrandedCard);
     }
 
     #[test]
