@@ -4,6 +4,40 @@ All notable changes to Syndicate. Dates are when the work landed locally.
 
 ## Unreleased
 
+### 2026-12-15: Screen layout, article tools, blocked sites, model choice
+
+**Added**
+
+- Article Library: **Copy Link**, **Copy Article** (headline, text and link), **Remove**
+  (kept out of the library, drafting and later searches) and **Block Site**. More articles
+  load as you scroll, instead of pages.
+- Blocked news sites, per niche or for all niches, by web address (subdomains included) or
+  outlet name. Searches skip them before looking up the Google News link; blocking takes
+  saved stories out.
+- The Facebook screen sets which niche each Page posts for, and each niche's post options
+  (source line, hashtags, first-comment links). The Overview links there from a niche with
+  no Page.
+- AI model lists fetched with your keys: speech, image, embedding and safety models are left
+  out, the best text model that answers a short test is used, and **Change Model** picks
+  another. `cargo run --example ai_models` shows the lists.
+- A custom OpenAI-compatible AI service (base URL, key, model), tried before local Ollama.
+- The theme follows Windows light or dark until you pick one; the button cycles Auto,
+  Light and Dark.
+
+**Changed**
+
+- "Review Gate" is now **Post Review**, and "Facebook & Settings" is split into **Facebook**
+  and **Settings**.
+- AI key cards say **Change or Add Key** once a key is saved.
+- The empty "Configured Ingestion Sources" panel is gone; extra RSS feeds, when there are
+  any, are listed as **Extra RSS Feeds**.
+
+**Fixed**
+
+- Headless Edge no longer prints its own errors (VBS enclave, named pipe, renderer task
+  warnings) or "bytes written to file" to the console: it runs in a throwaway profile with
+  its output discarded.
+
 ### 2026-12-14: Multilingual search
 
 **Added**

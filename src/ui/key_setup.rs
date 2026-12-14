@@ -18,8 +18,8 @@ use crate::ai::key_check;
 use crate::db::Database;
 use crate::domain::LlmProvider;
 
-/// Emitted after a key is checked and saved.
-pub struct KeySaved;
+/// Emitted after a key for this provider is checked and saved.
+pub struct KeySaved(pub LlmProvider);
 
 const PROVIDERS: [LlmProvider; 3] = [
     LlmProvider::Groq,
@@ -174,7 +174,7 @@ impl KeySetup {
                                     "{} key checked and saved encrypted as \"{label}\"{account}. It was cleared from your clipboard.",
                                     name(provider)
                                 ).into());
-                                cx.emit(KeySaved);
+                                cx.emit(KeySaved(provider));
                             }
                             Err(e) => this.note = Some(format!("The key works but could not be saved: {e}").into()),
                         }
@@ -200,7 +200,16 @@ impl KeySetup {
 impl Render for KeySetup {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = !matches!(self.stage, Stage::Idle);
+        let summaries = self.db.list_ai_key_summaries().unwrap_or_default();
+        let saved = |provider: LlmProvider| {
+            summaries
+                .iter()
+                .filter(|k| k.provider == provider && k.is_active)
+                .count()
+        };
+        let all_set = PROVIDERS.iter().all(|p| saved(*p) > 0);
         let cards = PROVIDERS.into_iter().map(|provider| {
+            let keys = saved(provider);
             let active = match &self.stage {
                 Stage::Waiting { provider: p, .. } | Stage::Checking(p) => *p == provider,
                 Stage::Idle => false,
@@ -226,7 +235,24 @@ impl Render for KeySetup {
                 } else {
                     cx.theme().border
                 })
-                .child(div().font_semibold().child(name(provider)))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(div().font_semibold().child(name(provider)))
+                        .when(keys > 0, |this| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().success)
+                                    .child(if keys == 1 {
+                                        "✓ key saved".to_string()
+                                    } else {
+                                        format!("✓ {keys} keys saved")
+                                    }),
+                            )
+                        }),
+                )
                 .child(
                     div()
                         .text_xs()
@@ -236,9 +262,14 @@ impl Render for KeySetup {
                 .child(
                     Button::new(("get-key", provider as usize))
                         .small()
-                        .primary()
-                        .icon(IconName::Globe)
-                        .label("Get a Free Key")
+                        .when(keys == 0, |b| b.primary())
+                        .icon(if keys == 0 { IconName::Globe } else { IconName::Plus })
+                        .label(if keys == 0 { "Get a Free Key" } else { "Change or Add Key" })
+                        .tooltip(if keys == 0 {
+                            "Opens the provider's key page in your browser"
+                        } else {
+                            "Opens the key page to make another key. A second key is rotated with the first; remove the old one under Stored Keys to replace it."
+                        })
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| this.start(provider, cx))),
                 )
@@ -246,14 +277,21 @@ impl Render for KeySetup {
                     this.child(div().text_xs().text_color(cx.theme().primary).child(s))
                 })
         });
-        crate::ui::views::section_panel("Get Free AI Keys in One Click", cx)
+        crate::ui::views::section_panel(
+            if all_set {
+                "Your AI Keys"
+            } else {
+                "Get Free AI Keys in One Click"
+            },
+            cx,
+        )
             .child(
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child("Opens the provider's key page in your browser. Sign up or sign in there, create a key and copy it: Syndicate notices the copied key, checks it with the provider and saves it encrypted. Your password never passes through the app."),
             )
-            .child(h_flex().gap_3().flex_wrap().children(cards))
+            .child(h_flex().gap_3().flex_wrap().items_start().children(cards))
             .when(matches!(self.stage, Stage::Waiting { .. }), |this| {
                 this.child(
                     h_flex().child(

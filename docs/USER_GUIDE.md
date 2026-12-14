@@ -33,7 +33,8 @@ one is out of quota:
 1. **Groq**
 2. **Google Gemini**
 3. **Cloudflare Workers AI**
-4. Local **Ollama**, only if you run it yourself (optional, always last)
+4. A **custom** OpenAI-compatible service, if you add one (optional)
+5. Local **Ollama**, only if you run it yourself (optional, always last)
 
 You need at least one key. Several keys for the same service are rotated, which stretches the
 free quota further.
@@ -47,7 +48,8 @@ free quota further.
 Free limits change from time to time; each provider's console shows the current numbers.
 
 **The quick way.** In Syndicate, open **AI Providers** and click **Get a Free Key** under
-the service. Its key page opens in your browser. Sign up or sign in there (Syndicate never
+the service (once a key is saved, the button reads **Change or Add Key**: a second key is
+rotated with the first, and you remove an old one under **Stored Keys**). Its key page opens in your browser. Sign up or sign in there (Syndicate never
 sees your password), create a key and click its copy button. Syndicate notices the copied
 key, checks it with the service, saves it encrypted and clears it from your clipboard. For
 Cloudflare it also looks up your Account ID, so there is nothing else to copy. Use
@@ -57,8 +59,19 @@ Cloudflare it also looks up your Account ID, so there is nothing else to copy. U
 **Save**. The label is optional. For Cloudflare, leave Account ID empty and Syndicate looks
 it up from the token.
 
-The **Drafting Order** panel shows which services are ready. When a service hits its rate
-limit, Syndicate rests that key until the limit resets.
+The **Drafting Order** panel shows which services are ready and the model each one uses.
+When a key is saved, Syndicate fetches the service's current model list with it, leaves out
+speech, image, embedding and safety models, and uses the best text model that answers a
+short test. **Change Model** lists the others; pick one, or **Best** to go back to the
+automatic choice. **Refresh Model Lists** fetches the lists again (services add and retire
+models often). When a service hits its rate limit, Syndicate rests that key until the
+limit resets.
+
+**Another service.** Under **Or Paste a Key by Hand**, **Custom (OpenAI-compatible)** adds
+any service with an OpenAI-style API (OpenRouter, Mistral, or a local LM Studio or
+llama.cpp server): give its base URL (ending in `/v1`), its key (empty for a local server)
+and optionally a model. It is tried after Groq, Gemini and Cloudflare and before local
+Ollama.
 
 ## 3. Set up a niche
 
@@ -72,11 +85,11 @@ A niche is one topic you publish about, usually one Facebook Page. Open **Niches
 | Country | Two letters, such as `BD`, `IN` or `US`. Picks the local Google News edition. Click a country under the field instead of typing. |
 | Description | Optional note for yourself and the AI. |
 | Topic keywords | Comma separated, for example `নিয়োগ, চাকরি, job circular, বিসিএস`. A new story is kept only if its headline or opening mentions one of them, because Google News also returns loosely related stories. They also keep the AI on topic and help spot the same story from different outlets. Use real topic words, not the niche's name. |
-| Writing tone | Pick one of the suggestions under the field, or write your own. |
-| Source line label | The text before outlet names on cards and in the sources comment, such as `Sources:`. |
-| Default hashtags, Max hashtags | Hashtags added to posts, and the most a post may carry. Hashtag ideas built from the name and keywords appear under the field; click one to add or remove it. |
-| Source links in first comment | Puts article links in the first comment instead of the caption, which Facebook tends to show to more people. |
+| Writing tone | How the AI writes. Pick one of the suggestions under the field, or write your own. |
 | Active | Paused niches are not searched or drafted. |
+
+Hashtags, the source line and first-comment links are Facebook post options, set per niche
+on the **Facebook** screen (see section 4).
 
 **Languages**
 
@@ -117,13 +130,20 @@ Each term is searched separately. Google search syntax works: `"job circular"`, 
   <img src="screenshots/niches.png" width="760" alt="Search terms with their language and translations" />
 </p>
 
+**Blocked News Sites**
+
+Stories from a blocked site are skipped. Type a web address (`example.com`, which covers
+`www.` and other subdomains) or an outlet's name, then click **Block for This Niche** or
+**Block for All Niches**. Saved stories from the site are taken out at once. **Unblock**
+lets new stories in again. You can also block a site from any article (see section 6).
+
 Click **Save Niche** (or **Create Niche**) when done. Use **New Niche** for another topic.
 
 ## 4. Connect a Facebook Page
 
 Syndicate posts with a **Page access token**. Facebook does not let any app create Pages or
 hand out tokens on your behalf, so you click through Facebook's own screens yourself. Open
-**Facebook & Settings**; the **Connect a Facebook Page** panel has three steps, and each
+**Facebook**; the **Connect a Facebook Page** panel has three steps, and each
 button opens the right Facebook screen in your browser. Syndicate picks up what you copy,
 so there is nothing to type.
 
@@ -141,6 +161,21 @@ so there is nothing to type.
    for a long-lived token with your app, finds every Page you manage, and stores each Page
    token encrypted. These Page tokens have no expiry date. New Pages are linked to your
    first niche.
+
+**Which niche a Page posts for.** Under **Connected Facebook Pages**, each Page has a
+**Posts for** row with your niches: click one to have the Page post that niche's drafts
+(click it again to clear). A niche posts to one Page. The Overview's niche list shows each
+niche's Page, or a **Choose a Page** button that opens this screen.
+
+**Post options per niche.** Below the Pages, pick a niche and set:
+
+| Option | What it does |
+| --- | --- |
+| Source line label | The text before outlet names on cards and in the sources comment, such as `Sources:`. |
+| Default hashtags, Max hashtags | Hashtags added to posts, and the most a post may carry. Ideas built from the niche's name and keywords appear under the field; click one to add or remove it. |
+| Source links in first comment | Puts article links in the first comment instead of the caption, which Facebook tends to show to more people. |
+
+Click **Save Post Options**.
 
 **By hand.** Under **Or Paste a Token by Hand** you can paste either a Page token (connects
 that Page) or a user token (connects every Page you manage, extended first if your app is
@@ -171,14 +206,20 @@ then **Save Branding**. New posts use the saved design.
 ## 6. Daily use: find, write, review, publish
 
 1. **Search Now** (Overview or Niches & Feeds) fetches new stories. Saved articles appear in
-   the **Article Library**, which you can search and page through. Each card shows the
+   the **Article Library**, which you can search; more load as you scroll down. Each card shows the
    story's photo and the first lines of text. Click anywhere on a card (or **Read
    Article**) to open the full story inside that card, with its photo, paragraphs,
    subheadings, lists and quotes; click again or **Close Article** to fold it. Stories
    saved with only a headline, or by an older version as one block of text, are read
    again automatically when you open them; **Read Again** does it on demand.
-2. **Write Drafts** (Overview or Review Gate) asks the AI to write posts for new stories.
-3. In the **Review Gate**, click a draft in the queue:
+   - **Copy Link** copies the story's address; **Copy Article** copies its headline, text
+     and source link.
+   - **Remove** takes a story out of the library and out of drafting (useful for pages that
+     only say "Access Denied"). The next search does not save it again.
+   - **Block Site** stops stories from that news site, for one of the story's niches or
+     for all niches. Blocks are listed under **Blocked News Sites** on the niche.
+2. **Write Drafts** (Overview or Post Review) asks the AI to write posts for new stories.
+3. In **Post Review**, click a draft in the queue:
    - Edit the **Headline** (used on the card) and **Caption**, then **Save Changes**.
    - **Preview Card** shows exactly the card that would be posted.
    - **Approve** queues the draft for the next posting slot. **Publish Now** posts an
@@ -187,12 +228,12 @@ then **Save Branding**. New posts use the saved design.
    to three times; after that, fix the cause (often the token) and click **Approve Again**.
 
 <p align="center">
-  <img src="screenshots/review.png" width="760" alt="Review Gate" />
+  <img src="screenshots/review.png" width="760" alt="Post Review" />
 </p>
 
 ## 7. Automation
 
-On **Facebook & Settings**, **Automation → Turn On** makes Syndicate, every few minutes:
+On **Settings**, **Automation → Turn On** makes Syndicate, every few minutes:
 
 - search for new stories,
 - add newly found outlets to posts that are already live,

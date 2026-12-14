@@ -130,13 +130,14 @@ where
             snapshot.scheduler_enabled,
             "Turn on automation",
             "Searches, drafts and posts approved drafts on a schedule.",
-            Route::FacebookSettings,
+            Route::Settings,
         ),
     ];
     let remaining = steps.iter().filter(|s| !s.0).count();
 
     let navigate = actions.navigate.clone();
     let to_review = actions.navigate.clone();
+    let to_facebook = actions.navigate.clone();
     let search = actions.search.clone();
     let write = actions.write.clone();
 
@@ -170,7 +171,7 @@ where
                     "kpi-failed",
                     "Failed",
                     m.drafts_failed.to_string(),
-                    "Gave up after 3 tries; see Review Gate",
+                    "Gave up after 3 tries; see Post Review",
                     cx,
                 )),
         )
@@ -258,7 +259,7 @@ where
                                 .primary()
                                 .icon(IconName::Inbox)
                                 .label(match m.drafts_pending_review {
-                                    0 => "Open Review Gate".to_string(),
+                                    0 => "Open Post Review".to_string(),
                                     1 => "Review 1 Draft".to_string(),
                                     n => format!("Review {n} Drafts"),
                                 })
@@ -343,16 +344,21 @@ where
                                         )),
                                 ),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(if page.is_some() {
-                                    cx.theme().foreground
-                                } else {
-                                    cx.theme().muted_foreground
-                                })
-                                .child(page.unwrap_or_else(|| "No Page connected".to_string())),
-                        )
+                        .child(match page {
+                            Some(page) => div().text_xs().child(page).into_any_element(),
+                            None => {
+                                let to_facebook = to_facebook.clone();
+                                Button::new(("overview-connect-page", ix))
+                                    .xsmall()
+                                    .icon(IconName::Plus)
+                                    .label("Choose a Page")
+                                    .tooltip("Pick which connected Facebook Page posts this niche, on the Facebook screen")
+                                    .on_click(move |_, window, cx| {
+                                        to_facebook(Route::FacebookSettings, window, cx)
+                                    })
+                                    .into_any_element()
+                            }
+                        })
                 })),
         )
         .child(
@@ -363,11 +369,41 @@ where
         )
 }
 
-/// Articles shown per page in the library.
+/// Articles added to the library list each time the end of it scrolls into view.
 pub const ARTICLES_PER_PAGE: usize = 25;
 
+/// What an article card asks the shell to do.
+#[derive(Debug, Clone)]
+pub enum ArticleAction {
+    /// Put this text on the clipboard; the label says what it was.
+    Copy {
+        text: String,
+        what: &'static str,
+    },
+    Remove(i64),
+    /// Show (or hide, with `None`) the "block this site" choices under an article.
+    BlockMenu(Option<i64>),
+    /// Block the article's site for one niche, or for all with `niche_id` `None`.
+    Block {
+        article_id: i64,
+        niche_id: Option<String>,
+    },
+    /// The end of the list is on screen: show more.
+    LoadMore,
+}
+
+/// How a block for this article's site is named: its domain, or the outlet name when
+/// the link is a Google News one.
+pub fn article_site(article: &CanonicalArticle) -> (Option<String>, String) {
+    match crate::domain::site_domain(&article.url) {
+        Some(domain) => (Some(domain.clone()), domain),
+        None => (None, article.source_name.clone()),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-/// Articles matching the library search, the page shown, and the page count.
+/// Articles matching the library search (the first `page + 1` pages of them), the
+/// number matching, the page reached, and the page count.
 pub fn visible_articles<'a>(
     snapshot: &'a AppSnapshot,
     query: &str,
@@ -383,13 +419,13 @@ pub fn visible_articles<'a>(
                 || a.source_name.to_lowercase().contains(&query)
         })
         .collect();
+    // `page` counts the extra pages loaded by scrolling; all loaded pages are shown.
     let pages = matching.len().div_ceil(ARTICLES_PER_PAGE).max(1);
     let page = page.min(pages - 1);
     let total = matching.len();
     let visible = matching
         .into_iter()
-        .skip(page * ARTICLES_PER_PAGE)
-        .take(ARTICLES_PER_PAGE)
+        .take((page + 1) * ARTICLES_PER_PAGE)
         .collect();
     (visible, total, page, pages)
 }
@@ -475,7 +511,8 @@ pub fn render_niches_and_feeds(
     niche_editor: AnyElement,
     article_query: &Entity<InputState>,
     article_page: usize,
-    on_page: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
+    block_menu: Option<i64>,
+    on_action: impl Fn(ArticleAction, &mut Window, &mut App) + Clone + 'static,
     on_run_ingestion: impl Fn(&mut Window, &mut App) + Clone + 'static,
     on_select_article: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
     on_open_article: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
@@ -488,8 +525,9 @@ pub fn render_niches_and_feeds(
 ) -> impl IntoElement {
     let query = article_query.read(cx).value().to_string();
     let (visible, matching_len, page, pages) = visible_articles(snapshot, &query, article_page);
-    let prev = on_page.clone();
-    let next = on_page.clone();
+    let shown = visible.len();
+    let more = page + 1 < pages;
+    let load_more = on_action.clone();
 
     let run_ingestion = on_run_ingestion.clone();
     v_flex()
@@ -527,27 +565,16 @@ pub fn render_niches_and_feeds(
                         .gap_2()
                         .items_center()
                         .child(div().w(px(320.)).child(Input::new(article_query).small()))
-                        .child(div().flex_1().text_xs().text_color(cx.theme().muted_foreground).child(format!(
-                            "{} of {} articles • page {} of {}",
-                            matching_len,
-                            snapshot.articles.len(),
-                            page + 1,
-                            pages
-                        )))
-                        .child(
-                            Button::new("articles-prev")
-                                .xsmall()
-                                .icon(IconName::ChevronLeft)
-                                .disabled(page == 0)
-                                .on_click(move |_, window, cx| prev(page.saturating_sub(1), window, cx)),
-                        )
-                        .child(
-                            Button::new("articles-next")
-                                .xsmall()
-                                .icon(IconName::ChevronRight)
-                                .disabled(page + 1 >= pages)
-                                .on_click(move |_, window, cx| next(page + 1, window, cx)),
-                        ),
+                        .child(div().flex_1().text_xs().text_color(cx.theme().muted_foreground).child(
+                            if matching_len == snapshot.articles.len() {
+                                format!("Showing {shown} of {matching_len} articles")
+                            } else {
+                                format!(
+                                    "Showing {shown} of {matching_len} matching ({} saved)",
+                                    snapshot.articles.len()
+                                )
+                            },
+                        )),
                 )
                 .children(visible.into_iter().map(|article| {
                     let title = if article.title.trim().is_empty() { "Untitled article" } else { article.title.as_str() };
@@ -563,7 +590,23 @@ pub fn render_niches_and_feeds(
                     let toggle_button = on_select_article.clone();
                     let open_source = on_open_article.clone();
                     let reread = on_reread_article.clone();
+                    let act = on_action.clone();
                     let source_url = article.url.clone();
+                    let link_url = article.url.clone();
+                    let (site_domain, site_label) = article_site(article);
+                    let copy_text = format!(
+                        "{}\n\n{}\n\n{}: {}",
+                        article.title.trim(),
+                        article
+                            .full_content
+                            .as_deref()
+                            .or(article.content_preview.as_deref())
+                            .unwrap_or("")
+                            .trim(),
+                        article.source_name,
+                        article.url
+                    );
+                    let menu_open = block_menu == Some(article_id);
                     let rereading = rereading_article == Some(article_id);
                     let headline_only = article.full_content.as_deref().unwrap_or("").trim().chars().count() < 200;
                     let meta = format!(
@@ -673,6 +716,30 @@ pub fn render_niches_and_feeds(
                                         .label("Open Source")
                                         .on_click(move |_, window, cx| open_source(source_url.clone(), window, cx)),
                                 )
+                                .child({
+                                    let act = act.clone();
+                                    let url = link_url.clone();
+                                    Button::new(("copy-article-link", article_id as usize))
+                                        .small()
+                                        .ghost()
+                                        .icon(IconName::Copy)
+                                        .label("Copy Link")
+                                        .on_click(move |_, window, cx| {
+                                            act(ArticleAction::Copy { text: url.clone(), what: "Link" }, window, cx)
+                                        })
+                                })
+                                .child({
+                                    let act = act.clone();
+                                    Button::new(("copy-article", article_id as usize))
+                                        .small()
+                                        .ghost()
+                                        .icon(IconName::Copy)
+                                        .label("Copy Article")
+                                        .tooltip("Copies the headline, the text and the source link")
+                                        .on_click(move |_, window, cx| {
+                                            act(ArticleAction::Copy { text: copy_text.clone(), what: "Article" }, window, cx)
+                                        })
+                                })
                                 .when(selected, |this| {
                                     this.child(
                                         Button::new(("reread-article", article_id as usize))
@@ -683,13 +750,121 @@ pub fn render_niches_and_feeds(
                                             .disabled(rereading)
                                             .on_click(move |_, window, cx| reread(article_id, window, cx)),
                                     )
+                                })
+                                .child(div().flex_1())
+                                .child({
+                                    let act = act.clone();
+                                    Button::new(("block-article-site", article_id as usize))
+                                        .small()
+                                        .ghost()
+                                        .selected(menu_open)
+                                        .icon(IconName::CircleX)
+                                        .label("Block Site")
+                                        .tooltip("Stop saving stories from this news site")
+                                        .on_click(move |_, window, cx| {
+                                            act(ArticleAction::BlockMenu((!menu_open).then_some(article_id)), window, cx)
+                                        })
+                                })
+                                .child({
+                                    let act = act.clone();
+                                    Button::new(("remove-article", article_id as usize))
+                                        .small()
+                                        .ghost()
+                                        .icon(IconName::Delete)
+                                        .label("Remove")
+                                        .tooltip("Takes this article out of the library and out of drafting")
+                                        .on_click(move |_, window, cx| act(ArticleAction::Remove(article_id), window, cx))
                                 }),
                         )
+                        .when(menu_open, |this| {
+                            let niches: Vec<(String, String)> = snapshot
+                                .niches
+                                .iter()
+                                .filter(|n| article.niche_ids.contains(&n.id))
+                                .map(|n| (n.id.clone(), n.name.clone()))
+                                .collect();
+                            this.child(
+                                h_flex()
+                                    .gap_1()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .p_2()
+                                    .rounded(cx.theme().radius)
+                                    .bg(cx.theme().group_box)
+                                    .child(div().text_xs().mr_1().child(format!(
+                                        "Block {}{} for:",
+                                        site_label,
+                                        if site_domain.is_none() { " (by name)" } else { "" }
+                                    )))
+                                    .children(niches.into_iter().enumerate().map(|(nix, (id, name))| {
+                                        let act = act.clone();
+                                        Button::new(("block-for-niche", article_id as usize * 100 + nix))
+                                            .xsmall()
+                                            .label(name)
+                                            .on_click(move |_, window, cx| {
+                                                act(ArticleAction::Block { article_id, niche_id: Some(id.clone()) }, window, cx)
+                                            })
+                                    }))
+                                    .child({
+                                        let act = act.clone();
+                                        Button::new(("block-everywhere", article_id as usize))
+                                            .xsmall()
+                                            .danger()
+                                            .label("All niches")
+                                            .on_click(move |_, window, cx| {
+                                                act(ArticleAction::Block { article_id, niche_id: None }, window, cx)
+                                            })
+                                    })
+                                    .child({
+                                        let act = act.clone();
+                                        Button::new(("block-cancel", article_id as usize))
+                                            .xsmall()
+                                            .ghost()
+                                            .label("Cancel")
+                                            .on_click(move |_, window, cx| act(ArticleAction::BlockMenu(None), window, cx))
+                                    }),
+                            )
+                        })
                 }))
-                .when(snapshot.articles.is_empty(), |this| this.child(note_text("No articles yet. Click Search Now above to find stories.", cx))),
+                .when(snapshot.articles.is_empty(), |this| this.child(note_text("No articles yet. Click Search Now above to find stories.", cx)))
+                .when(more, |this| {
+                    // Shows the next articles once the end of the list scrolls into view.
+                    let load_more = load_more.clone();
+                    this.child(
+                        div()
+                            .relative()
+                            .h(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Loading more articles...")
+                            .child(
+                                canvas(
+                                    move |bounds, window, cx| {
+                                        if bounds.top() < window.viewport_size().height + px(300.) {
+                                            let load_more = load_more.clone();
+                                            let handle = window.window_handle();
+                                            cx.defer(move |cx| {
+                                                let _ = handle.update(cx, |_, window, cx| {
+                                                    load_more(ArticleAction::LoadMore, window, cx)
+                                                });
+                                            });
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            ),
+                    )
+                }),
         )
-        .child(
-            section_panel("Configured Ingestion Sources", cx).children(
+        .when(!snapshot.sources.is_empty(), |this| this.child(
+            section_panel("Extra RSS Feeds", cx)
+                .child(note_text("Feeds searched in addition to Google News. They are read on every search, like your search terms.", cx))
+                .children(
                 snapshot.sources.iter().enumerate().map(|(ix, src)| {
                     h_flex()
                         .id(("src-row", ix))
@@ -717,7 +892,7 @@ pub fn render_niches_and_feeds(
                         )
                 }),
             ),
-        )
+        ))
 }
 
 pub fn render_review_gate(
@@ -817,22 +992,38 @@ pub struct AiKeyForm<'a> {
     pub name: &'a Entity<InputState>,
     pub key: &'a Entity<InputState>,
     pub account: &'a Entity<InputState>,
+    pub base_url: &'a Entity<InputState>,
+    pub model: &'a Entity<InputState>,
 }
 
-fn provider_label(provider: LlmProvider) -> &'static str {
+/// What the drafting-order list asks the shell to do.
+#[derive(Debug, Clone)]
+pub enum ModelAction {
+    /// Open (or close, with `None`) a provider's model list.
+    Open(Option<LlmProvider>),
+    /// Use this model; `None` goes back to the best one on the list.
+    Choose(LlmProvider, Option<String>),
+    Refresh,
+}
+
+pub fn provider_label(provider: LlmProvider) -> &'static str {
     match provider {
         LlmProvider::Groq => "Groq",
         LlmProvider::Gemini => "Google Gemini",
         LlmProvider::Cloudflare => "Cloudflare Workers AI",
         LlmProvider::Ollama => "Local Ollama",
         LlmProvider::Openai => "OpenAI",
-        LlmProvider::Custom => "Custom",
+        LlmProvider::Custom => "Custom (OpenAI-compatible)",
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_ai_providers(
     snapshot: &AppSnapshot,
     form: AiKeyForm<'_>,
+    model_picker: Option<LlmProvider>,
+    models_refreshing: bool,
+    on_model: impl Fn(ModelAction, &mut Window, &mut App) + Clone + 'static,
     on_pick_provider: impl Fn(LlmProvider, &mut Window, &mut App) + Clone + 'static,
     on_save_key: impl Fn(&mut Window, &mut App) + Clone + 'static,
     on_toggle_key: impl Fn(i64, bool, &mut Window, &mut App) + Clone + 'static,
@@ -848,35 +1039,114 @@ pub fn render_ai_providers(
             .count()
     };
 
+    let refresh = on_model.clone();
     let chain_panel = section_panel("Drafting Order (free-tier cloud first, local last)", cx)
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(div().flex_1().min_w_0().child(note_text(
+                    "Each provider's model list is fetched with your key. The best text model that answers is used unless you pick another. Speech, image and safety models are left out.",
+                    cx,
+                )))
+                .child(
+                    Button::new("refresh-model-lists")
+                        .small()
+                        .icon(IconName::RefreshCw)
+                        .label(if models_refreshing { "Fetching..." } else { "Refresh Model Lists" })
+                        .disabled(models_refreshing)
+                        .on_click(move |_, window, cx| refresh(ModelAction::Refresh, window, cx)),
+                ),
+        )
         .children(
             snapshot
                 .rewrite_chain
                 .iter()
                 .enumerate()
                 .map(|(ix, (provider, model))| {
-                    let readiness = if *provider == LlmProvider::Ollama {
+                    let provider = *provider;
+                    let readiness = if provider == LlmProvider::Ollama {
                         "last resort, only if installed".to_string()
                     } else {
-                        match key_count(*provider) {
+                        match key_count(provider) {
                             0 => "no keys yet, skipped".to_string(),
                             1 => "1 active key".to_string(),
                             n => format!("{n} active keys, rotated"),
                         }
                     };
-                    h_flex()
-                        .gap_2()
-                        .child(div().font_semibold().child(format!(
-                            "{}. {}",
-                            ix + 1,
-                            provider_label(*provider)
-                        )))
+                    let list = snapshot.model_lists.get(&provider).cloned().unwrap_or_default();
+                    let by_user = snapshot.model_set_by_user.contains(&provider);
+                    let how = if list.is_empty() {
+                        "default"
+                    } else if by_user {
+                        "your choice"
+                    } else {
+                        "best available"
+                    };
+                    let open = model_picker == Some(provider);
+                    let toggle = on_model.clone();
+                    v_flex()
+                        .gap_1()
                         .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(format!("{model} • {readiness}")),
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(div().font_semibold().child(format!(
+                                    "{}. {}",
+                                    ix + 1,
+                                    provider_label(provider)
+                                )))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!("{model} ({how}) • {readiness}")),
+                                )
+                                .when(!list.is_empty(), |this| {
+                                    this.child(
+                                        Button::new(("change-model", ix))
+                                            .xsmall()
+                                            .ghost()
+                                            .selected(open)
+                                            .label(if open { "Close" } else { "Change Model" })
+                                            .on_click(move |_, window, cx| {
+                                                toggle(ModelAction::Open((!open).then_some(provider)), window, cx)
+                                            }),
+                                    )
+                                }),
                         )
+                        .when(open, |this| {
+                            let auto = on_model.clone();
+                            this.child(
+                                h_flex()
+                                    .gap_1()
+                                    .flex_wrap()
+                                    .p_2()
+                                    .rounded(cx.theme().radius)
+                                    .bg(cx.theme().group_box)
+                                    .child(
+                                        Button::new(("model-auto", ix))
+                                            .xsmall()
+                                            .selected(!by_user)
+                                            .label(format!("Best: {}", list[0]))
+                                            .on_click(move |_, window, cx| {
+                                                auto(ModelAction::Choose(provider, None), window, cx)
+                                            }),
+                                    )
+                                    .children(list.iter().enumerate().map(|(mix, m)| {
+                                        let choose = on_model.clone();
+                                        let m = m.clone();
+                                        Button::new(("model-choice", ix * 1000 + mix))
+                                            .xsmall()
+                                            .ghost()
+                                            .selected(by_user && &m == model)
+                                            .label(m.clone())
+                                            .on_click(move |_, window, cx| {
+                                                choose(ModelAction::Choose(provider, Some(m.clone())), window, cx)
+                                            })
+                                    })),
+                            )
+                        })
                 }),
         );
 
@@ -885,8 +1155,13 @@ pub fn render_ai_providers(
     let add_panel = section_panel("Or Paste a Key by Hand", cx)
         .child(
             h_flex().gap_2().children(
-                [LlmProvider::Groq, LlmProvider::Gemini, LlmProvider::Cloudflare]
-                    .into_iter()
+                [
+                    LlmProvider::Groq,
+                    LlmProvider::Gemini,
+                    LlmProvider::Cloudflare,
+                    LlmProvider::Custom,
+                ]
+                .into_iter()
                     .map(|provider| {
                         let pick = pick.clone();
                         Button::new(("pick-provider", provider as usize))
@@ -901,6 +1176,7 @@ pub fn render_ai_providers(
             LlmProvider::Groq => "Free key: sign in at console.groq.com, open API Keys, create a key.",
             LlmProvider::Gemini => "Free key: sign in at aistudio.google.com with a Google account, click Get API key.",
             LlmProvider::Cloudflare => "Free tier: in the Cloudflare dashboard, create an API token from the Workers AI template. Leave Account ID empty and Syndicate looks it up.",
+            LlmProvider::Custom => "Any OpenAI-compatible service (OpenRouter, Mistral, a local LM Studio or llama.cpp server...). It is tried after the free-tier providers and before local Ollama. The key may be empty for a local server.",
             _ => "",
         }, cx))
         .child(
@@ -910,6 +1186,14 @@ pub fn render_ai_providers(
                 .child(div().flex_1().child(Input::new(form.key))),
         )
         .when(form.provider == LlmProvider::Cloudflare, |this| this.child(Input::new(form.account)))
+        .when(form.provider == LlmProvider::Custom, |this| {
+            this.child(
+                h_flex()
+                    .gap_2()
+                    .child(div().flex_1().child(Input::new(form.base_url)))
+                    .child(div().w(px(280.)).child(Input::new(form.model))),
+            )
+        })
         .child(
             h_flex().child(
                 Button::new("save-ai-key")
@@ -1006,21 +1290,18 @@ pub fn render_ai_providers(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn render_facebook_settings(
+/// Connected Facebook Pages, the niche each one posts for, and the by-hand token box.
+pub fn render_facebook_pages(
     snapshot: &AppSnapshot,
-    db_path: String,
     token_input: &Entity<InputState>,
     page_task_running: bool,
     on_connect: impl Fn(&mut Window, &mut App) + Clone + 'static,
     on_check: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
     on_remove: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
-    on_set_automation: impl Fn(bool, &mut Window, &mut App) + Clone + 'static,
+    on_assign: impl Fn(String, Option<String>, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> impl IntoElement {
     let connect = on_connect.clone();
-    let set_automation = on_set_automation.clone();
-    let enabled = snapshot.scheduler_enabled;
-    let policy = &snapshot.posting_policy;
     v_flex()
         .gap_4()
         .child(
@@ -1048,6 +1329,8 @@ pub fn render_facebook_settings(
                 .children(snapshot.pages.iter().enumerate().map(|(ix, page)| {
                     let check = on_check.clone();
                     let remove = on_remove.clone();
+                    let assign = on_assign.clone();
+                    let page_key = page.id.clone();
                     let check_id = page.id.clone();
                     let remove_id = page.id.clone();
                     let niche = page
@@ -1056,14 +1339,36 @@ pub fn render_facebook_settings(
                         .and_then(|id| snapshot.niches.iter().find(|n| n.id == id))
                         .map(|n| n.name.as_str())
                         .unwrap_or("no niche");
-                    h_flex()
-                        .id(("fb-page", ix))
-                        .justify_between()
+                    let niche_choices = h_flex()
+                        .gap_1()
+                        .flex_wrap()
                         .items_center()
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Posts for:"))
+                        .children(snapshot.niches.iter().enumerate().map(|(nix, n)| {
+                            let assign = assign.clone();
+                            let page_key = page_key.clone();
+                            let niche_id = n.id.clone();
+                            let on = page.niche_id.as_deref() == Some(n.id.as_str());
+                            Button::new(("fb-page-niche", ix * 1000 + nix))
+                                .xsmall()
+                                .selected(on)
+                                .when(on, |b| b.icon(IconName::Check))
+                                .label(n.name.clone())
+                                .on_click(move |_, window, cx| {
+                                    assign(page_key.clone(), (!on).then(|| niche_id.clone()), window, cx)
+                                })
+                        }));
+                    v_flex()
+                        .gap_2()
                         .p_2()
                         .rounded(cx.theme().radius)
                         .border_1()
                         .border_color(cx.theme().border)
+                        .child(niche_choices)
+                        .child(h_flex()
+                        .id(("fb-page", ix))
+                        .justify_between()
+                        .items_center()
                         .child(
                             v_flex()
                                 .child(div().font_semibold().child(page.page_name.clone()))
@@ -1091,8 +1396,23 @@ pub fn render_facebook_settings(
                                         .on_click(move |_, window, cx| remove(remove_id.clone(), window, cx)),
                                 ),
                         )
+                    )
                 })),
         )
+}
+
+/// Automation on/off and where the data lives, at the top of the Settings screen.
+pub fn render_app_settings(
+    snapshot: &AppSnapshot,
+    db_path: String,
+    on_set_automation: impl Fn(bool, &mut Window, &mut App) + Clone + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let set_automation = on_set_automation.clone();
+    let enabled = snapshot.scheduler_enabled;
+    let policy = &snapshot.posting_policy;
+    v_flex()
+        .gap_4()
         .child(
             section_panel("Automation", cx)
                 .child(

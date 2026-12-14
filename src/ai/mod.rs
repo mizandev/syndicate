@@ -1,6 +1,7 @@
 pub mod drafting;
 pub mod key_check;
 pub mod language;
+pub mod models;
 pub mod pool;
 pub mod prompts;
 pub mod runner;

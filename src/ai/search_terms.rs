@@ -397,7 +397,7 @@ pub async fn prepare_search_terms(
             .filter(|s| !s.chain.is_empty())
             .unwrap_or_else(default_translate_settings);
         let settings = LlmTaskSettings {
-            chain: effective_chain(&settings.chain),
+            chain: effective_chain(&settings.chain, &crate::ai::models::model_choices(db)),
             ..settings
         };
         let ctx = ChainContext {

@@ -27,6 +27,11 @@ pub struct SyndicateShell {
     key_name_input: Entity<InputState>,
     key_value_input: Entity<InputState>,
     key_account_input: Entity<InputState>,
+    key_base_url_input: Entity<InputState>,
+    key_model_input: Entity<InputState>,
+    /// The provider whose model list is open on the AI Providers screen.
+    model_picker: Option<LlmProvider>,
+    models_refreshing: bool,
     new_key_provider: LlmProvider,
     status_note: Option<SharedString>,
     ingestion_running: bool,
@@ -36,12 +41,14 @@ pub struct SyndicateShell {
     page_task_running: bool,
     brand_studio: Entity<crate::ui::brand::BrandStudio>,
     niche_editor: Entity<crate::ui::niches::NicheEditor>,
+    posting_editor: Entity<crate::ui::posting::PostingEditor>,
     settings_panel: Entity<crate::ui::settings::SettingsPanel>,
     key_setup: Entity<crate::ui::key_setup::KeySetup>,
     facebook_setup: Entity<crate::ui::facebook_setup::FacebookSetup>,
     draft_editor: Entity<crate::ui::draft_editor::DraftEditor>,
     article_query: Entity<InputState>,
     article_page: usize,
+    block_menu: Option<i64>,
     /// Article photo URL -> its copy on this PC.
     article_images: std::collections::HashMap<String, crate::media::cache::CachedImage>,
     /// Photo URLs that could not be fetched this session (not retried).
@@ -51,6 +58,8 @@ pub struct SyndicateShell {
     /// Articles already read again this session, so a short one-paragraph story is not
     /// fetched on every open.
     reread_done: std::collections::HashSet<i64>,
+    /// "system" (follow Windows), "light" or "dark".
+    theme_choice: &'static str,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -81,6 +90,15 @@ impl SyndicateShell {
                 .placeholder("Cloudflare account ID (optional, looked up for you)")
         });
 
+        let key_base_url_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(
+                "Base URL, e.g. https://openrouter.ai/api/v1 or http://localhost:1234/v1",
+            )
+        });
+        let key_model_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Model (optional: the best listed one is used)")
+        });
+
         let page_token_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
@@ -109,6 +127,14 @@ impl SyndicateShell {
             };
             cx.new(|cx| crate::ui::niches::NicheEditor::new(db, ai, window, cx))
         };
+        let posting_editor = {
+            let db = core.db.clone();
+            cx.new(|cx| crate::ui::posting::PostingEditor::new(db, window, cx))
+        };
+        let posting_sub = cx.subscribe(
+            &posting_editor,
+            |this, _, _: &crate::ui::niches::NichesChanged, cx| this.refresh_snapshot(cx),
+        );
         let settings_panel = {
             let db = core.db.clone();
             let data_dir = core.data_dir.clone();
@@ -140,7 +166,7 @@ impl SyndicateShell {
                 DraftEvent::Reject(id) => this.set_draft_status(
                     *id,
                     DraftStatus::Rejected,
-                    Some("Rejected in Review Gate"),
+                    Some("Rejected in Post Review"),
                     "Rejected.",
                     cx,
                 ),
@@ -170,7 +196,10 @@ impl SyndicateShell {
         );
         let key_sub = cx.subscribe(
             &key_setup,
-            |this, _, _: &crate::ui::key_setup::KeySaved, cx| this.refresh_snapshot(cx),
+            |this, _, saved: &crate::ui::key_setup::KeySaved, cx| {
+                this.refresh_snapshot(cx);
+                this.refresh_models(Some(saved.0), cx);
+            },
         );
         let settings_sub = cx.subscribe(
             &settings_panel,
@@ -180,8 +209,19 @@ impl SyndicateShell {
             &niche_editor,
             |this, _, _: &crate::ui::niches::NichesChanged, cx| this.refresh_snapshot(cx),
         );
+        let theme_choice = match core.db.get_setting(THEME_SETTING).ok().flatten().as_deref() {
+            Some("light") => "light",
+            Some("dark") => "dark",
+            _ => "system",
+        };
+        apply_theme(theme_choice, window, cx);
+        let appearance_sub = cx.observe_window_appearance(window, |this: &mut Self, window, cx| {
+            if this.theme_choice == "system" {
+                apply_theme("system", window, cx);
+            }
+        });
 
-        Self {
+        let mut this = Self {
             core,
             snapshot,
             route: Route::from_env(),
@@ -191,6 +231,10 @@ impl SyndicateShell {
             key_name_input,
             key_value_input,
             key_account_input,
+            key_base_url_input,
+            key_model_input,
+            model_picker: None,
+            models_refreshing: false,
             new_key_provider: LlmProvider::Groq,
             status_note: None,
             ingestion_running: false,
@@ -200,19 +244,36 @@ impl SyndicateShell {
             page_task_running: false,
             brand_studio,
             niche_editor,
+            posting_editor,
             settings_panel,
             key_setup,
             facebook_setup,
             draft_editor,
             article_query,
             article_page: 0,
+            block_menu: None,
             article_images: Default::default(),
             failed_images: Default::default(),
             images_loading: false,
             rereading_article: None,
             reread_done: Default::default(),
-            _subscriptions: vec![sub, niches_sub, settings_sub, draft_sub, key_sub, fb_sub],
+            theme_choice,
+            _subscriptions: vec![
+                appearance_sub,
+                sub,
+                niches_sub,
+                posting_sub,
+                settings_sub,
+                draft_sub,
+                key_sub,
+                fb_sub,
+            ],
+        };
+        // First start with keys but no model lists yet (keys saved by an older version).
+        if this.snapshot.model_lists.is_empty() && !this.snapshot.ai_keys.is_empty() {
+            this.refresh_models(None, cx);
         }
+        this
     }
 
     fn refresh_snapshot(&mut self, cx: &mut Context<Self>) {
@@ -251,6 +312,79 @@ impl SyndicateShell {
             Err(error) => format!("Could not update the draft: {error}").into(),
         });
         self.refresh_snapshot(cx);
+    }
+
+    fn article_action(&mut self, action: views::ArticleAction, cx: &mut Context<Self>) {
+        use views::ArticleAction;
+        match action {
+            ArticleAction::Copy { text, what } => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.status_note = Some(format!("{what} copied to the clipboard.").into());
+            }
+            ArticleAction::Remove(id) => {
+                self.status_note = Some(match self.core.db.remove_article(id) {
+                    Ok(_) => "Article removed. The next search won't save it again.".into(),
+                    Err(error) => format!("Could not remove the article: {error}").into(),
+                });
+                if self.selected_article_id == Some(id) {
+                    self.selected_article_id = None;
+                }
+                self.refresh_snapshot(cx);
+            }
+            ArticleAction::BlockMenu(id) => self.block_menu = id,
+            ArticleAction::Block {
+                article_id,
+                niche_id,
+            } => {
+                self.block_menu = None;
+                let Some(article) = self
+                    .snapshot
+                    .articles
+                    .iter()
+                    .find(|a| a.id == article_id)
+                    .cloned()
+                else {
+                    return;
+                };
+                let (domain, label) = views::article_site(&article);
+                let scope = match niche_id.as_deref() {
+                    None => "all niches".to_string(),
+                    Some(id) => self
+                        .snapshot
+                        .niches
+                        .iter()
+                        .find(|n| n.id == id)
+                        .map_or_else(|| "this niche".to_string(), |n| n.name.clone()),
+                };
+                self.status_note = Some(
+                    match self.core.db.block_source(
+                        niche_id.as_deref(),
+                        domain.as_deref(),
+                        Some(&article.source_name),
+                    ) {
+                        Ok(n) => format!(
+                            "Blocked {label} for {scope}. Took out {n} saved {}. Unblock it in the niche's Blocked Sites.",
+                            if n == 1 { "story" } else { "stories" }
+                        ),
+                        Err(error) => format!("Could not block the site: {error}"),
+                    }
+                    .into(),
+                );
+                self.refresh_snapshot(cx);
+                self.niche_editor
+                    .update(cx, |editor, cx| editor.reload_blocks(cx));
+            }
+            ArticleAction::LoadMore => {
+                let query = self.article_query.read(cx).value().to_string();
+                let (_, _, page, pages) =
+                    views::visible_articles(&self.snapshot, &query, self.article_page);
+                if page + 1 >= pages {
+                    return;
+                }
+                self.article_page = page + 1;
+            }
+        }
+        cx.notify();
     }
 
     /// Fetches the photos of the article page on screen that are not on this PC yet.
@@ -413,6 +547,9 @@ impl SyndicateShell {
                             report.feeds_checked, report.items_seen, report.articles_saved, report.stories_merged,
                             report.duplicates_skipped, report.article_fetch_failures, report.feed_errors
                         );
+                        if report.blocked_skipped > 0 {
+                            note.push_str(&format!(" Skipped {} stories from blocked sites.", report.blocked_skipped));
+                        }
                         if report.off_topic_skipped > 0 {
                             note.push_str(&format!(" Skipped {} off-topic stories (no topic keyword).", report.off_topic_skipped));
                         }
@@ -646,7 +783,15 @@ impl SyndicateShell {
         let name = self.key_name_input.read(cx).value().trim().to_string();
         let api_key = self.key_value_input.read(cx).value().trim().to_string();
         let account_id = self.key_account_input.read(cx).value().trim().to_string();
-        if api_key.is_empty() {
+        let base_url = self.key_base_url_input.read(cx).value().trim().to_string();
+        let model = self.key_model_input.read(cx).value().trim().to_string();
+        if provider == LlmProvider::Custom && !base_url.starts_with("http") {
+            self.status_note =
+                Some("Give the provider's base URL, starting with http:// or https://.".into());
+            cx.notify();
+            return;
+        }
+        if api_key.is_empty() && provider != LlmProvider::Custom {
             self.status_note = Some("Paste an API key first.".into());
             cx.notify();
             return;
@@ -700,7 +845,11 @@ impl SyndicateShell {
         } else {
             name
         };
-        let ext = (!account_id.is_empty()).then(|| serde_json::json!({ "account_id": account_id }));
+        let ext = if provider == LlmProvider::Custom {
+            Some(serde_json::json!({ "base_url": base_url.trim_end_matches('/') }))
+        } else {
+            (!account_id.is_empty()).then(|| serde_json::json!({ "account_id": account_id }))
+        };
         match self.core.db.save_ai_secret(
             provider,
             &label,
@@ -713,17 +862,116 @@ impl SyndicateShell {
                     &self.key_name_input,
                     &self.key_value_input,
                     &self.key_account_input,
+                    &self.key_base_url_input,
+                    &self.key_model_input,
                 ] {
                     input.update(cx, |state, cx| state.set_value("", window, cx));
                 }
+                if !model.is_empty() {
+                    let _ = crate::ai::models::choose_model(&self.core.db, provider, Some(&model));
+                }
                 self.refresh_snapshot(cx);
                 self.status_note = Some(
-                    format!("Saved {} key \"{label}\" (encrypted).", provider.as_str()).into(),
+                    format!(
+                        "Saved {} key \"{label}\" (encrypted). Fetching its model list...",
+                        provider.as_str()
+                    )
+                    .into(),
                 );
+                self.refresh_models(Some(provider), cx);
             }
             Err(error) => self.status_note = Some(format!("Could not save key: {error}").into()),
         }
         cx.notify();
+    }
+
+    fn model_action(&mut self, action: views::ModelAction, cx: &mut Context<Self>) {
+        match action {
+            views::ModelAction::Open(provider) => self.model_picker = provider,
+            views::ModelAction::Refresh => self.refresh_models(None, cx),
+            views::ModelAction::Choose(provider, model) => {
+                self.model_picker = None;
+                self.status_note =
+                    Some(
+                        match crate::ai::models::choose_model(
+                            &self.core.db,
+                            provider,
+                            model.as_deref(),
+                        ) {
+                            Ok(()) => match model {
+                                Some(m) => format!(
+                                    "{} now drafts with {m}.",
+                                    views::provider_label(provider)
+                                ),
+                                None => format!(
+                                    "{} uses the best model on its list again.",
+                                    views::provider_label(provider)
+                                ),
+                            },
+                            Err(e) => format!("Could not change the model: {e}"),
+                        }
+                        .into(),
+                    );
+                self.refresh_snapshot(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Fetches the model lists (of one provider, or all with keys) in the background.
+    fn refresh_models(&mut self, only: Option<LlmProvider>, cx: &mut Context<Self>) {
+        if self.models_refreshing {
+            return;
+        }
+        self.models_refreshing = true;
+        cx.notify();
+        let db = self.core.db.clone();
+        let master_key = self.core.master_key.clone();
+        let runtime = self.core.runtime.handle().clone();
+        cx.spawn(async move |this, cx| {
+            let result = runtime
+                .spawn(async move {
+                    let accounts =
+                        crate::ai::drafting::load_provider_accounts(&db, Some(master_key.as_str()));
+                    crate::ai::models::refresh_model_lists(&db, &accounts, only).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.models_refreshing = false;
+                this.status_note = Some(
+                    match result {
+                        Ok(report) => {
+                            let mut parts: Vec<String> = report
+                                .updated
+                                .iter()
+                                .map(|(p, n, model)| {
+                                    format!(
+                                        "{}: {n} models, using {}",
+                                        crate::ui::views::provider_label(*p),
+                                        model.as_deref().unwrap_or("none")
+                                    )
+                                })
+                                .collect();
+                            parts.extend(report.failed.iter().map(|(p, e)| {
+                                format!(
+                                    "{}: could not list models ({e})",
+                                    crate::ui::views::provider_label(*p)
+                                )
+                            }));
+                            if parts.is_empty() {
+                                "No AI keys to list models for yet.".to_string()
+                            } else {
+                                format!("Model lists updated. {}.", parts.join("; "))
+                            }
+                        }
+                        Err(e) => format!("Could not fetch model lists: {e}"),
+                    }
+                    .into(),
+                );
+                this.refresh_snapshot(cx);
+            });
+        })
+        .detach();
     }
 
     fn nav_item(
@@ -746,9 +994,12 @@ impl SyndicateShell {
                 Route::NichesAndFeeds => self
                     .niche_editor
                     .update(cx, |editor, cx| editor.reload(None, window, cx)),
-                Route::FacebookSettings => self
+                Route::Settings => self
                     .settings_panel
                     .update(cx, |panel, cx| panel.reload(window, cx)),
+                Route::FacebookSettings => self
+                    .posting_editor
+                    .update(cx, |editor, cx| editor.reload(None, window, cx)),
                 Route::BrandStudio => self
                     .brand_studio
                     .update(cx, |studio, cx| studio.reload(None, window, cx)),
@@ -804,6 +1055,17 @@ fn open_external_url(raw_url: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+const THEME_SETTING: &str = "ui.theme";
+
+/// Applies a theme choice: "light", "dark", or anything else to follow Windows.
+fn apply_theme(choice: &str, window: &mut Window, cx: &mut App) {
+    match choice {
+        "light" => Theme::change(ThemeMode::Light, Some(window), cx),
+        "dark" => Theme::change(ThemeMode::Dark, Some(window), cx),
+        _ => Theme::sync_system_appearance(Some(window), cx),
+    }
+}
+
 impl Render for SyndicateShell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let icon_collapsed = self.sidebar_collapsed;
@@ -812,15 +1074,11 @@ impl Render for SyndicateShell {
         let menu = SidebarMenu::new().children([
             self.nav_item("Overview", IconName::LayoutDashboard, Route::Overview, cx),
             self.nav_item("Niches & Feeds", IconName::Globe, Route::NichesAndFeeds, cx),
-            self.nav_item("Review Gate", IconName::Inbox, Route::ReviewGate, cx),
+            self.nav_item("Post Review", IconName::Inbox, Route::ReviewGate, cx),
             self.nav_item("Brand Studio", IconName::Palette, Route::BrandStudio, cx),
             self.nav_item("AI Providers", IconName::Bot, Route::AiProviders, cx),
-            self.nav_item(
-                "Facebook & Settings",
-                IconName::Settings,
-                Route::FacebookSettings,
-                cx,
-            ),
+            self.nav_item("Facebook", IconName::ThumbsUp, Route::FacebookSettings, cx),
+            self.nav_item("Settings", IconName::Settings, Route::Settings, cx),
         ]);
 
         let db_display = self
@@ -922,20 +1180,34 @@ impl Render for SyndicateShell {
                                                 this.refresh_snapshot(cx);
                                             })),
                                     )
-                                    .child(
+                                    .child({
+                                        // System -> Light -> Dark -> System.
+                                        let (icon, label, tip) = match self.theme_choice {
+                                            "light" => (IconName::Sun, "Light", "Light theme. Click for dark."),
+                                            "dark" => (IconName::Moon, "Dark", "Dark theme. Click to follow Windows."),
+                                            _ => (
+                                                if is_dark { IconName::Moon } else { IconName::Sun },
+                                                "Auto",
+                                                "Follows the Windows light or dark setting. Click for light.",
+                                            ),
+                                        };
                                         Button::new("theme-btn")
                                             .small()
-                                            .icon(if is_dark { IconName::Sun } else { IconName::Moon })
-                                            .label(if is_dark { "Light" } else { "Dark" })
-                                            .on_click(move |_, _, cx| {
-                                                let next = if cx.theme().mode == ThemeMode::Dark {
-                                                    ThemeMode::Light
-                                                } else {
-                                                    ThemeMode::Dark
+                                            .icon(icon)
+                                            .label(label)
+                                            .tooltip(tip)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                let next = match this.theme_choice {
+                                                    "system" => "light",
+                                                    "light" => "dark",
+                                                    _ => "system",
                                                 };
-                                                Theme::change(next, None, cx);
-                                            }),
-                                    ),
+                                                this.theme_choice = next;
+                                                let _ = this.core.db.set_setting(THEME_SETTING, next, "string");
+                                                apply_theme(next, window, cx);
+                                                cx.notify();
+                                            }))
+                                    }),
                             ),
                     )
                     .when_some(self.status_note.clone(), |this, note| {
@@ -987,7 +1259,7 @@ impl Render for SyndicateShell {
                                 }
                                 Route::NichesAndFeeds => {
                                     let run_ingestion_entity = cx.entity().downgrade();
-                                    let page_entity = cx.entity().downgrade();
+                                    let action_entity = cx.entity().downgrade();
                                     let reread_entity = cx.entity().downgrade();
                                     self.load_page_images(cx);
                                     views::render_niches_and_feeds(
@@ -995,12 +1267,10 @@ impl Render for SyndicateShell {
                                         self.niche_editor.clone().into_any_element(),
                                         &self.article_query,
                                         self.article_page,
-                                        move |page, _, cx| {
-                                            if let Some(view) = page_entity.upgrade() {
-                                                view.update(cx, |this, cx| {
-                                                    this.article_page = page;
-                                                    cx.notify();
-                                                });
+                                        self.block_menu,
+                                        move |action, _, cx| {
+                                            if let Some(view) = action_entity.upgrade() {
+                                                view.update(cx, |this, cx| this.article_action(action, cx));
                                             }
                                         },
                                         move |_, cx| {
@@ -1064,6 +1334,7 @@ impl Render for SyndicateShell {
                                     let save_entity = cx.entity().downgrade();
                                     let toggle_entity = cx.entity().downgrade();
                                     let delete_entity = cx.entity().downgrade();
+                                    let model_entity = cx.entity().downgrade();
                                     let providers = views::render_ai_providers(
                                         &self.snapshot,
                                         views::AiKeyForm {
@@ -1071,6 +1342,15 @@ impl Render for SyndicateShell {
                                             name: &self.key_name_input,
                                             key: &self.key_value_input,
                                             account: &self.key_account_input,
+                                            base_url: &self.key_base_url_input,
+                                            model: &self.key_model_input,
+                                        },
+                                        self.model_picker,
+                                        self.models_refreshing,
+                                        move |action, _, cx| {
+                                            if let Some(view) = model_entity.upgrade() {
+                                                view.update(cx, |this, cx| this.model_action(action, cx));
+                                            }
                                         },
                                         move |provider, _, cx| {
                                             if let Some(view) = pick_entity.upgrade() {
@@ -1121,11 +1401,9 @@ impl Render for SyndicateShell {
                                     let connect_entity = cx.entity().downgrade();
                                     let check_entity = cx.entity().downgrade();
                                     let remove_entity = cx.entity().downgrade();
-                                    let automation_entity = cx.entity().downgrade();
-                                    let settings_panel = self.settings_panel.clone();
-                                    v_flex().gap_4().child(self.facebook_setup.clone()).child(views::render_facebook_settings(
+                                    let assign_entity = cx.entity().downgrade();
+                                    v_flex().gap_4().child(self.facebook_setup.clone()).child(views::render_facebook_pages(
                                         &self.snapshot,
-                                        db_display,
                                         &self.page_token_input,
                                         self.page_task_running,
                                         move |window, cx| {
@@ -1150,6 +1428,29 @@ impl Render for SyndicateShell {
                                                 });
                                             }
                                         },
+                                        move |id, niche, _, cx| {
+                                            if let Some(view) = assign_entity.upgrade() {
+                                                view.update(cx, |this, cx| {
+                                                    let note = match this.core.db.set_page_niche(&id, niche.as_deref()) {
+                                                        Ok(_) if niche.is_some() => "The Page now posts this niche's drafts.".to_string(),
+                                                        Ok(_) => "The Page no longer posts for a niche.".to_string(),
+                                                        Err(error) => format!("Could not change the Page: {error}"),
+                                                    };
+                                                    this.refresh_snapshot(cx);
+                                                    this.status_note = Some(note.into());
+                                                });
+                                            }
+                                        },
+                                        cx,
+                                    ))
+                                    .child(self.posting_editor.clone())
+                                    .into_any_element()
+                                }
+                                Route::Settings => {
+                                    let automation_entity = cx.entity().downgrade();
+                                    v_flex().gap_4().child(views::render_app_settings(
+                                        &self.snapshot,
+                                        db_display,
                                         move |enable, _, cx| {
                                             if let Some(view) = automation_entity.upgrade() {
                                                 view.update(cx, |this, cx| {
@@ -1169,7 +1470,7 @@ impl Render for SyndicateShell {
                                         },
                                         cx,
                                     ))
-                                    .child(settings_panel)
+                                    .child(self.settings_panel.clone())
                                     .into_any_element()
                                 }
                             }),

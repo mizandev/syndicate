@@ -26,7 +26,7 @@
 3. **Writes drafts.** Free-tier AI (Groq, then Google Gemini, then Cloudflare Workers AI)
    rewrites each story as a Facebook post in the niche's language and tone. A local Ollama
    model is used only as a last resort, if you run one.
-4. **Waits for you.** Nothing is posted until you approve it in the Review Gate, where you can
+4. **Waits for you.** Nothing is posted until you approve it in Post Review, where you can
    edit the headline and caption and preview the card.
 5. **Publishes.** Approved drafts go to the niche's Facebook Page as a branded card, the
    source photo, a link preview or plain text, with source links in the first comment.
@@ -70,8 +70,8 @@ Read the **[User Guide](docs/USER_GUIDE.md)**. In short:
 1. Build and run the app (below).
 2. **AI Providers:** add at least one free key.
 3. **Niches & Feeds:** set up a niche, its languages and search terms.
-4. **Facebook & Settings:** connect your Page with a Page access token.
-5. Click **Search Now**, then **Write Drafts**, then review and approve in the **Review Gate**.
+4. **Facebook:** connect your Page with a Page access token and pick which niche it posts for.
+5. Click **Search Now**, then **Write Drafts**, then review and approve in **Post Review**.
 
 ### Build from source (Windows)
 

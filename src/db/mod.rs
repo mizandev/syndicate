@@ -7,9 +7,10 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::domain::{
-    AiKeySummary, AiSecretRecord, ApiUsageRecord, CanonicalArticle, DraftCandidate, DraftStatus,
-    FacebookPage, IngestionSource, LiveSourceSync, LlmProvider, LlmTaskSettings, NewDraft, Niche,
-    NicheBranding, NicheDraft, NicheSearchTerm, OverviewMetrics, PostMode, SourceRef,
+    AiKeySummary, AiSecretRecord, ApiUsageRecord, BlockedSource, CanonicalArticle, DraftCandidate,
+    DraftStatus, FacebookPage, IngestionSource, LiveSourceSync, LlmProvider, LlmTaskSettings,
+    NewDraft, Niche, NicheBranding, NicheDraft, NicheSearchTerm, OverviewMetrics, PostMode,
+    SourceRef, site_domain,
 };
 
 const INIT_SQL: &str = include_str!("../../migrations/0001_init.sql");
@@ -43,6 +44,10 @@ const VERSIONED_MIGRATIONS: &[(&str, &str)] = &[
     (
         "0011_multilingual_search",
         include_str!("../../migrations/0011_multilingual_search.sql"),
+    ),
+    (
+        "0012_article_removal_and_blocked_sources",
+        include_str!("../../migrations/0012_article_removal_and_blocked_sources.sql"),
     ),
 ];
 
@@ -729,8 +734,11 @@ impl Database {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         let mut stmt = conn.prepare(
             "SELECT id, url_origin, source_name, title_clean, full_content, published_at,
-                    url_img_lead, fetch_tier, status, created_at
-             FROM canonical_items ORDER BY created_at DESC, id DESC LIMIT ?1",
+                    url_img_lead, fetch_tier, status, created_at,
+                    (SELECT group_concat(niche_id, char(31)) FROM canonical_item_niches l
+                     WHERE l.canonical_item_id = canonical_items.id)
+             FROM canonical_items WHERE removed_at IS NULL
+             ORDER BY created_at DESC, id DESC LIMIT ?1",
         )?;
         let rows = stmt.query_map([limit.min(i64::MAX as usize) as i64], |row| {
             let content: Option<String> = row.get(4)?;
@@ -759,10 +767,125 @@ impl Database {
                 fetch_tier: row.get(7)?,
                 status: row.get(8)?,
                 created_at: row.get(9)?,
+                niche_ids: row
+                    .get::<_, Option<String>>(10)?
+                    .map(|ids| ids.split('\u{1f}').map(str::to_string).collect())
+                    .unwrap_or_default(),
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(Into::into)
+    }
+
+    /// Takes an article out of the library and out of drafting. The row is kept so the
+    /// next search does not save the same link again.
+    pub fn remove_article(&self, id: i64) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute(
+            "UPDATE canonical_items SET removed_at = datetime('now'), updated_at = datetime('now')
+             WHERE id = ?1 AND removed_at IS NULL",
+            [id],
+        )? > 0)
+    }
+
+    /// Blocked news sites: all of them, newest first.
+    pub fn list_blocked_sources(&self) -> Result<Vec<BlockedSource>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, niche_id, domain, source_name FROM blocked_sources ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(BlockedSource {
+                id: row.get(0)?,
+                niche_id: row.get(1)?,
+                domain: row.get(2)?,
+                source_name: row.get(3)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Blocks a news site for one niche (or all, with `niche_id` `None`) and takes its
+    /// saved stories out: a niche block unlinks them from that niche, and a story no
+    /// niche keeps is removed from the library. Returns how many stories were affected.
+    pub fn block_source(
+        &self,
+        niche_id: Option<&str>,
+        domain: Option<&str>,
+        source_name: Option<&str>,
+    ) -> Result<usize> {
+        let domain = domain.and_then(site_domain);
+        let source_name = source_name
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_string);
+        if domain.is_none() && source_name.is_none() {
+            anyhow::bail!("give a web address such as example.com");
+        }
+        let block = BlockedSource {
+            id: 0,
+            niche_id: niche_id.map(str::to_string),
+            domain: domain.clone(),
+            source_name: if domain.is_some() {
+                None
+            } else {
+                source_name.clone()
+            },
+        };
+        let mut conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let tx = conn.transaction()?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM blocked_sources
+                 WHERE niche_id IS ?1 AND domain IS ?2 AND source_name IS ?3)",
+            params![block.niche_id, block.domain, block.source_name],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            tx.execute(
+                "INSERT INTO blocked_sources (niche_id, domain, source_name) VALUES (?1, ?2, ?3)",
+                params![block.niche_id, block.domain, block.source_name],
+            )?;
+        }
+        let items: Vec<(i64, String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT c.id, c.url_origin, COALESCE(c.source_name, '') FROM canonical_items c
+                 WHERE c.removed_at IS NULL
+                   AND (?1 IS NULL OR EXISTS (SELECT 1 FROM canonical_item_niches l
+                        WHERE l.canonical_item_id = c.id AND l.niche_id = ?1))",
+            )?;
+            stmt.query_map(params![block.niche_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut affected = 0;
+        for (id, url, name) in items {
+            if !block.matches(&[url.as_str()], &name) {
+                continue;
+            }
+            affected += 1;
+            if let Some(niche) = niche_id {
+                tx.execute(
+                    "DELETE FROM canonical_item_niches WHERE canonical_item_id = ?1 AND niche_id = ?2",
+                    params![id, niche],
+                )?;
+            }
+            tx.execute(
+                "UPDATE canonical_items SET removed_at = datetime('now')
+                 WHERE id = ?1 AND (?2 IS NULL OR NOT EXISTS (
+                     SELECT 1 FROM canonical_item_niches l WHERE l.canonical_item_id = ?1))",
+                params![id, niche_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(affected)
+    }
+
+    /// Unblocks a site. Stories already taken out stay out; new ones come in again.
+    pub fn unblock_source(&self, id: i64) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute("DELETE FROM blocked_sources WHERE id = ?1", [id])? > 0)
     }
 
     /// Lists drafts filtered optionally by status (or all when `status_filter` is `None`).
@@ -882,6 +1005,7 @@ impl Database {
              JOIN canonical_items c ON c.id = l.canonical_item_id
              WHERE l.niche_id = ?1
                AND c.status IN ('new', 'enriched', 'routed')
+               AND c.removed_at IS NULL
                AND length(trim(COALESCE(c.full_content, ''))) > 0
                AND NOT EXISTS (
                    SELECT 1 FROM niche_drafts d
@@ -1461,6 +1585,22 @@ impl Database {
         Ok(id)
     }
 
+    /// Sets (or clears) the niche a Page posts for. A niche posts to one Page, so the
+    /// niche is taken off any other Page first.
+    pub fn set_page_niche(&self, id: &str, niche_id: Option<&str>) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        if let Some(niche) = niche_id {
+            conn.execute(
+                "UPDATE facebook_pages SET niche_id = NULL WHERE niche_id = ?1 AND id != ?2",
+                params![niche, id],
+            )?;
+        }
+        Ok(conn.execute(
+            "UPDATE facebook_pages SET niche_id = ?1 WHERE id = ?2",
+            params![niche_id, id],
+        )? > 0)
+    }
+
     /// Removes a connected Page and its encrypted token.
     pub fn delete_facebook_page(&self, id: &str) -> Result<bool> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
@@ -1889,6 +2029,75 @@ mod tests {
             db.list_drafts(None, 10).unwrap()[0].post_mode,
             PostMode::BrandedCard
         );
+    }
+
+    #[test]
+    fn removed_and_blocked_stories_leave_the_library() {
+        let db = Database::open_in_memory().expect("open memory db");
+        let niche_id = db.list_niches().unwrap()[0].id.clone();
+        for (url, hash, src) in [
+            ("https://www.blocked.example/a", "b1", "Blocked Daily"),
+            ("https://news.blocked.example/b", "b2", "Blocked Daily"),
+            (
+                "https://news.google.com/rss/articles/x",
+                "b3",
+                "Named Outlet",
+            ),
+            ("https://kept.example/c", "b4", "Kept Times"),
+        ] {
+            db.save_canonical_item(
+                url,
+                hash,
+                src,
+                "t",
+                "t",
+                Some("Body"),
+                None,
+                None,
+                None,
+                "enriched",
+            )
+            .unwrap();
+            db.link_item_to_niche(hash, &niche_id, "google_news")
+                .unwrap();
+        }
+        let count = |db: &Database| db.list_canonical_articles(100).unwrap().len();
+        assert_eq!(count(&db), 4);
+
+        // A niche block by domain covers subdomains and takes the stories out.
+        assert_eq!(
+            db.block_source(Some(&niche_id), Some("https://blocked.example/x"), None)
+                .unwrap(),
+            2
+        );
+        assert_eq!(count(&db), 2);
+        // Blocking again adds no second entry; a Google link is blocked by outlet name.
+        db.block_source(Some(&niche_id), Some("blocked.example"), None)
+            .unwrap();
+        assert_eq!(
+            db.block_source(
+                None,
+                Some("https://news.google.com/x"),
+                Some("Named Outlet")
+            )
+            .unwrap(),
+            1
+        );
+        let blocks = db.list_blocked_sources().unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert!(
+            blocks
+                .iter()
+                .any(|b| b.niche_id.is_none() && b.source_name.as_deref() == Some("Named Outlet"))
+        );
+        assert!(blocks[1].matches(&["https://m.blocked.example/z"], ""));
+        assert!(!blocks[1].matches(&["https://notblocked.example/z"], ""));
+
+        let kept = db.list_canonical_articles(100).unwrap()[0].id;
+        assert!(db.remove_article(kept).unwrap());
+        assert_eq!(count(&db), 0);
+        assert!(db.list_draft_candidates(&niche_id, 10).unwrap().is_empty());
+        assert!(db.unblock_source(blocks[0].id).unwrap());
     }
 
     #[test]

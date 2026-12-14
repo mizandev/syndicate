@@ -11,6 +11,8 @@ pub struct ParsedFeedItem {
     pub title_raw: String,
     pub title_clean: String,
     pub source_name: String,
+    /// The outlet's home page from Google News' `<source url="...">`, when given.
+    pub source_url: Option<String>,
     pub link: String,
     pub guid: Option<String>,
     pub published_at: Option<String>,
@@ -91,6 +93,7 @@ pub fn parse_feed_items(xml: &str) -> Vec<ParsedFeedItem> {
     let mut guid = String::new();
     let mut pub_date = String::new();
     let mut source = String::new();
+    let mut source_url = String::new();
     let mut summary = String::new();
 
     let mut buf = Vec::new();
@@ -105,9 +108,17 @@ pub fn parse_feed_items(xml: &str) -> Vec<ParsedFeedItem> {
                     guid.clear();
                     pub_date.clear();
                     source.clear();
+                    source_url.clear();
                     summary.clear();
                 } else if in_item {
                     current_tag = name.clone();
+                    if name == "source" {
+                        for attr in e.attributes().flatten() {
+                            if attr.key.as_ref() == b"url" {
+                                source_url = String::from_utf8_lossy(&attr.value).into_owned();
+                            }
+                        }
+                    }
                     if name == "link" && link.is_empty() {
                         for attr in e.attributes().flatten() {
                             if attr.key.as_ref() == b"href" {
@@ -175,6 +186,8 @@ pub fn parse_feed_items(xml: &str) -> Vec<ParsedFeedItem> {
                             title_raw: title.trim().to_string(),
                             title_clean,
                             source_name,
+                            source_url: (!source_url.trim().is_empty())
+                                .then(|| source_url.trim().to_string()),
                             link: link.trim().to_string(),
                             guid: (!guid.is_empty()).then(|| guid.trim().to_string()),
                             published_at: (!pub_date.is_empty())

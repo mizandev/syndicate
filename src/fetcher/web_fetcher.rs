@@ -52,6 +52,60 @@ pub fn is_waf_challenge(html: &str) -> bool {
         || lower.contains("turnstile")
 }
 
+/// A throwaway browser profile for one headless run. Using the user's own profile makes
+/// Edge print errors (its named pipe and enclave are already taken by the open browser)
+/// and can hand the job to the running browser instead. Removed when dropped.
+pub struct HeadlessProfile {
+    dir: PathBuf,
+}
+
+impl HeadlessProfile {
+    pub fn new() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "syndicate-headless-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        Self { dir }
+    }
+
+    /// Flags for a quiet headless run in this profile, before the run's own flags.
+    pub fn args(&self) -> Vec<String> {
+        [
+            "--headless",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-extensions",
+            "--disable-background-networking",
+            "--disable-sync",
+            "--disable-features=msEdgeEnclave,Translate,OptimizationHints,MediaRouter",
+            "--log-level=3",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .chain(std::iter::once(format!(
+            "--user-data-dir={}",
+            self.dir.display()
+        )))
+        .collect()
+    }
+}
+
+impl Default for HeadlessProfile {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for HeadlessProfile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 /// Discovers locally installed Chromium-based browser (`msedge.exe` / `chrome.exe`) for $0 fallback.
 pub fn find_local_chromium(custom_path: Option<&str>) -> Option<PathBuf> {
     if let Some(custom) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
@@ -115,18 +169,20 @@ pub async fn fetch_with_local_fallback(
 
     if let Some(browser) = find_local_chromium(browser_override) {
         // A headless browser process can otherwise wait indefinitely on a stalled page.
+        let profile = HeadlessProfile::new();
         let browser_result = tokio::time::timeout(
             Duration::from_secs(20),
             Command::new(browser)
+                .args(profile.args())
                 .args([
-                    "--headless",
-                    "--disable-gpu",
                     "--no-sandbox",
                     "--disable-dev-shm-usage",
                     "--virtual-time-budget=8000",
                     "--dump-dom",
                     url,
                 ])
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true)
                 .output(),
         )
         .await;

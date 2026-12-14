@@ -107,9 +107,6 @@ struct Form {
     keywords: Entity<InputState>,
     country: Entity<InputState>,
     tone: Entity<InputState>,
-    hashtags: Entity<InputState>,
-    max_hashtags: Entity<InputState>,
-    source_label: Entity<InputState>,
 }
 
 pub struct NicheEditor {
@@ -129,11 +126,13 @@ pub struct NicheEditor {
     niche_id: Option<String>,
     target_language: String,
     fetch_languages: Vec<String>,
-    first_comment_sources: bool,
     is_active: bool,
     confirm_delete: bool,
     form: Form,
     new_term: Entity<InputState>,
+    /// Blocked news sites, for every niche.
+    blocks: Vec<crate::domain::BlockedSource>,
+    new_block: Entity<InputState>,
     note: Option<SharedString>,
     /// Redraw while typing, so quick-pick chips and hashtag ideas follow the fields.
     _input_subs: Vec<Subscription>,
@@ -152,29 +151,19 @@ impl NicheEditor {
             keywords: input("Comma separated, e.g. job circular, recruitment, নিয়োগ"),
             country: input("BD"),
             tone: input("e.g. clear and factual"),
-            hashtags: input("#Jobs #Bangladesh"),
-            max_hashtags: input("5"),
-            source_label: input("Source:"),
         };
         let new_term = input("e.g. \"job circular\" OR নিয়োগ");
-        let input_subs = [
-            &form.name,
-            &form.keywords,
-            &form.country,
-            &form.tone,
-            &form.hashtags,
-            &form.max_hashtags,
-            &form.source_label,
-        ]
-        .into_iter()
-        .map(|input| {
-            cx.subscribe(input, |_, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    cx.notify();
-                }
+        let new_block = input("Site to block, e.g. example.com");
+        let input_subs = [&form.name, &form.keywords, &form.country, &form.tone]
+            .into_iter()
+            .map(|input| {
+                cx.subscribe(input, |_, _, ev: &InputEvent, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        cx.notify();
+                    }
+                })
             })
-        })
-        .collect();
+            .collect();
         let mut this = Self {
             db,
             ai,
@@ -189,16 +178,60 @@ impl NicheEditor {
             niche_id: None,
             target_language: "en".into(),
             fetch_languages: Vec::new(),
-            first_comment_sources: true,
             is_active: true,
             confirm_delete: false,
             form,
             new_term,
+            blocks: Vec::new(),
+            new_block,
             note: None,
             _input_subs: input_subs,
         };
         this.reload(None, window, cx);
         this
+    }
+
+    /// Reloads the blocked sites list (after a site is blocked from an article).
+    pub fn reload_blocks(&mut self, cx: &mut Context<Self>) {
+        self.blocks = self.db.list_blocked_sources().unwrap_or_default();
+        cx.notify();
+    }
+
+    fn add_block(&mut self, everywhere: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.new_block.read(cx).value().trim().to_string();
+        if raw.is_empty() {
+            return;
+        }
+        let niche = if everywhere {
+            None
+        } else {
+            self.niche_id.clone()
+        };
+        // A web address blocks by domain; anything else (an outlet name) by name.
+        let by_domain = crate::domain::site_domain(&raw).filter(|_| !raw.contains(' '));
+        let result = self.db.block_source(
+            niche.as_deref(),
+            by_domain.as_deref(),
+            by_domain.is_none().then_some(raw.as_str()),
+        );
+        self.note = Some(match result {
+            Ok(n) => format!(
+                "Blocked {raw} for {}. Took out {n} saved {}.",
+                if everywhere {
+                    "all niches"
+                } else {
+                    "this niche"
+                },
+                if n == 1 { "story" } else { "stories" }
+            )
+            .into(),
+            Err(error) => format!("Could not block it: {error}").into(),
+        });
+        self.new_block
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.blocks = self.db.list_blocked_sources().unwrap_or_default();
+        cx.emit(NichesChanged);
+        cx.notify();
     }
 
     /// Reloads niches and opens `niche_id`, the current niche, or the first one.
@@ -209,6 +242,7 @@ impl NicheEditor {
         cx: &mut Context<Self>,
     ) {
         self.niches = self.db.list_niches().unwrap_or_default();
+        self.blocks = self.db.list_blocked_sources().unwrap_or_default();
         let target = niche_id
             .or_else(|| self.niche_id.clone())
             .filter(|id| self.niches.iter().any(|n| &n.id == id))
@@ -225,7 +259,6 @@ impl NicheEditor {
         self.fetch_languages = niche.fetch_languages.clone();
         self.search_other_languages = niche.search_other_languages;
         self.language_picker = None;
-        self.first_comment_sources = niche.first_comment_sources;
         self.is_active = niche.is_active;
         self.confirm_delete = false;
         let values = [
@@ -237,12 +270,6 @@ impl NicheEditor {
             (&self.form.keywords, niche.topic_keywords.join(", ")),
             (&self.form.country, niche.target_country.clone()),
             (&self.form.tone, niche.tone_style.clone()),
-            (&self.form.hashtags, niche.default_hashtags.join(" ")),
-            (&self.form.max_hashtags, niche.max_hashtags.to_string()),
-            (
-                &self.form.source_label,
-                niche.source_attribution_label.clone(),
-            ),
         ];
         for (input, value) in values {
             input.update(cx, |state, cx| state.set_value(value, window, cx));
@@ -373,7 +400,6 @@ impl NicheEditor {
         self.fetch_languages = Vec::new();
         self.search_other_languages = false;
         self.language_picker = None;
-        self.first_comment_sources = true;
         self.is_active = true;
         self.confirm_delete = false;
         self.terms.clear();
@@ -384,9 +410,6 @@ impl NicheEditor {
             (&self.form.keywords, ""),
             (&self.form.country, "US"),
             (&self.form.tone, "clear and factual"),
-            (&self.form.hashtags, ""),
-            (&self.form.max_hashtags, "5"),
-            (&self.form.source_label, "Source:"),
         ];
         for (input, value) in values {
             input.update(cx, |state, cx| state.set_value(value, window, cx));
@@ -407,12 +430,6 @@ impl NicheEditor {
         if country.len() != 2 || !country.chars().all(|c| c.is_ascii_alphabetic()) {
             return Err("Country must be a two-letter code such as BD, IN or US.".into());
         }
-        let max_hashtags = self
-            .text(&self.form.max_hashtags, cx)
-            .parse::<usize>()
-            .ok()
-            .filter(|n| *n <= 30)
-            .ok_or("Max hashtags must be a number from 0 to 30.")?;
         let existing = self
             .niche_id
             .as_ref()
@@ -434,10 +451,22 @@ impl NicheEditor {
             fetch_languages: self.fetch_languages.clone(),
             search_other_languages: self.search_other_languages,
             tone_style: self.text(&self.form.tone, cx),
-            default_hashtags: parse_hashtags(&self.text(&self.form.hashtags, cx)),
-            max_hashtags,
-            source_attribution_label: self.text(&self.form.source_label, cx),
-            first_comment_sources: self.first_comment_sources,
+            // Post options are edited on the Facebook screen; keep what is saved.
+            default_hashtags: existing
+                .map(|n| n.default_hashtags.clone())
+                .unwrap_or_default(),
+            max_hashtags: existing.map_or(5, |n| n.max_hashtags),
+            source_attribution_label: existing
+                .map(|n| n.source_attribution_label.clone())
+                .unwrap_or_else(|| {
+                    if self.target_language.starts_with("bn") {
+                        "সূত্র:"
+                    } else {
+                        "Sources:"
+                    }
+                    .into()
+                }),
+            first_comment_sources: existing.is_none_or(|n| n.first_comment_sources),
             is_active: self.is_active,
         })
     }
@@ -816,43 +845,6 @@ impl Render for NicheEditor {
         .iter()
         .map(|t| (t.to_string(), t.to_string()))
         .collect();
-        let source_labels: Vec<(String, String)> = if self.target_language.starts_with("bn") {
-            vec!["সূত্র:", "তথ্যসূত্র:", "Sources:"]
-        } else {
-            vec!["Sources:", "Source:", "Via"]
-        }
-        .into_iter()
-        .map(|t| (t.to_string(), t.to_string()))
-        .collect();
-        let max_tags: Vec<(String, String)> = ["0", "3", "5", "8"]
-            .iter()
-            .map(|n| (n.to_string(), n.to_string()))
-            .collect();
-        // Hashtag ideas from the name and keywords: "job circular" becomes #JobCircular.
-        let tag_ideas: Vec<(String, String)> = {
-            let name = self.form.name.read(cx).value().to_string();
-            let keywords = self.form.keywords.read(cx).value().to_string();
-            let mut tags: Vec<String> = Vec::new();
-            for phrase in std::iter::once(name.as_str()).chain(keywords.split([',', '،', ';'])) {
-                let tag: String = phrase
-                    .split_whitespace()
-                    .map(|w| {
-                        let mut c = w.chars();
-                        c.next()
-                            .map(|f| f.to_uppercase().chain(c).collect::<String>())
-                            .unwrap_or_default()
-                    })
-                    .collect::<String>()
-                    .chars()
-                    .filter(|c| c.is_alphanumeric() || *c == '_')
-                    .collect();
-                if tag.chars().count() >= 2 && !tags.contains(&format!("#{tag}")) {
-                    tags.push(format!("#{tag}"));
-                }
-            }
-            tags.into_iter().take(6).map(|t| (t.clone(), t)).collect()
-        };
-
         let details = panel(if editing { "Niche Details" } else { "New Niche" }, cx)
             .child(two_col(
                 field("Name", &self.form.name, cx),
@@ -865,30 +857,17 @@ impl Render for NicheEditor {
                 "New stories must mention at least one keyword (in the headline or opening) to be kept, because Google News also returns loosely related stories. Keywords also keep the AI on topic and help merge the same story from different outlets.",
                 cx,
             ))
-            .child(two_col(
-                field("Writing tone", &self.form.tone, cx)
+            .child(
+                field("Writing tone (for the AI)", &self.form.tone, cx)
                     .child(choices("pick-tone", &self.form.tone, tones, false, cx)),
-                field("Source line label", &self.form.source_label, cx)
-                    .child(choices("pick-source-label", &self.form.source_label, source_labels, false, cx)),
-            ))
-            .child(two_col(
-                field("Default hashtags", &self.form.hashtags, cx)
-                    .when(!tag_ideas.is_empty(), |this| {
-                        this.child(choices("pick-tag", &self.form.hashtags, tag_ideas, true, cx))
-                    }),
-                field("Max hashtags per post", &self.form.max_hashtags, cx)
-                    .child(choices("pick-max-tags", &self.form.max_hashtags, max_tags, false, cx)),
+            )
+            .child(hint(
+                "Hashtags, the source line and first-comment links are set per niche on the Facebook screen.",
+                cx,
             ))
             .child(
                 h_flex()
                     .gap_2()
-                    .child(
-                        toggle("toggle-first-comment", self.first_comment_sources, "Source links in first comment")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.first_comment_sources = !this.first_comment_sources;
-                                cx.notify();
-                            })),
-                    )
                     .child(
                         toggle("toggle-niche-active", self.is_active, "Active")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1114,6 +1093,84 @@ impl Render for NicheEditor {
             })
             .when(!editing, |p| p.child(hint("Create the niche first.", cx)));
 
+        let block_row =
+            |ix: usize, block: &crate::domain::BlockedSource, cx: &mut Context<Self>| {
+                let id = block.id;
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_sm().child(block.label()))
+                    .child(
+                        Button::new(("unblock-site", ix))
+                            .xsmall()
+                            .ghost()
+                            .label("Unblock")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let _ = this.db.unblock_source(id);
+                                this.blocks = this.db.list_blocked_sources().unwrap_or_default();
+                                cx.emit(NichesChanged);
+                                cx.notify();
+                            })),
+                    )
+            };
+        let niche_blocks: Vec<crate::domain::BlockedSource> = self
+            .blocks
+            .iter()
+            .filter(|b| b.niche_id.is_some() && b.niche_id == self.niche_id)
+            .cloned()
+            .collect();
+        let global_blocks: Vec<crate::domain::BlockedSource> = self
+            .blocks
+            .iter()
+            .filter(|b| b.niche_id.is_none())
+            .cloned()
+            .collect();
+        let blocked = panel("Blocked News Sites", cx)
+            .child(hint(
+                "Stories from these sites are skipped. Block a site here, or with Block Site on an article.",
+                cx,
+            ))
+            .child(Input::new(&self.new_block).small())
+            .child(
+                h_flex()
+                    .gap_2()
+                    .when(editing, |this| {
+                        this.child(
+                            Button::new("block-site-niche")
+                                .xsmall()
+                                .label("Block for This Niche")
+                                .on_click(cx.listener(|this, _, window, cx| this.add_block(false, window, cx))),
+                        )
+                    })
+                    .child(
+                        Button::new("block-site-all")
+                            .xsmall()
+                            .label("Block for All Niches")
+                            .on_click(cx.listener(|this, _, window, cx| this.add_block(true, window, cx))),
+                    ),
+            )
+            .when(editing, |this| {
+                this.child(div().pt_1().text_xs().font_semibold().child("This niche"))
+                    .when(niche_blocks.is_empty(), |this| this.child(hint("None.", cx)))
+                    .children(
+                        niche_blocks
+                            .iter()
+                            .enumerate()
+                            .map(|(ix, b)| block_row(ix, b, cx))
+                            .collect::<Vec<_>>(),
+                    )
+            })
+            .child(div().pt_1().text_xs().font_semibold().child("All niches"))
+            .when(global_blocks.is_empty(), |this| this.child(hint("None.", cx)))
+            .children(
+                global_blocks
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, b)| block_row(1000 + ix, b, cx))
+                    .collect::<Vec<_>>(),
+            );
+
         v_flex()
             .gap_3()
             .child(panel("Niches", cx).child(picker))
@@ -1142,7 +1199,14 @@ impl Render for NicheEditor {
                             .child(languages)
                             .child(actions),
                     )
-                    .child(v_flex().w(px(380.)).flex_shrink_0().child(terms)),
+                    .child(
+                        v_flex()
+                            .w(px(380.))
+                            .flex_shrink_0()
+                            .gap_3()
+                            .child(terms)
+                            .child(blocked),
+                    ),
             )
     }
 }

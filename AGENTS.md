@@ -24,8 +24,8 @@ Core design architecture and migration mapping from `echosphere` live in [docs/A
 
 ## Development Setup
 - Copy `.env.example` to `.env` for development keys. Only debug builds read it (`src/dev_env.rs`); the keys are copied into the encrypted vault at start-up. Never commit `.env`, `vault.key` or a database.
-- The development search term is `SYNDICATE_DEV_SEARCH_TERMS` in `.env` ("Job Syndicate BD"), with `SYNDICATE_DEV_TOPIC_KEYWORDS` and `SYNDICATE_DEV_SEARCH_LANGUAGES`; debug builds apply them to the first niche at start-up. `cargo run --example search_languages` tries translation and search on an in-memory database.
-- Set `SYNDICATE_DATA_DIR` to a scratch folder to keep test data out of the real library (`%LOCALAPPDATA%\syndicate\Syndicate\data`). `SYNDICATE_START_ROUTE` opens one screen (overview, niches, review, brand, ai, facebook).
+- The development search term is `SYNDICATE_DEV_SEARCH_TERMS` in `.env` ("Job Syndicate BD"), with `SYNDICATE_DEV_TOPIC_KEYWORDS` and `SYNDICATE_DEV_SEARCH_LANGUAGES`; debug builds apply them to the first niche at start-up. `cargo run --example search_languages` tries translation and search on an in-memory database; `cargo run --example ai_models` lists each key's chat models, best first.
+- Set `SYNDICATE_DATA_DIR` to a scratch folder to keep test data out of the real library (`%LOCALAPPDATA%\syndicate\Syndicate\data`). `SYNDICATE_START_ROUTE` opens one screen (overview, niches, review, brand, ai, facebook, settings).
 - If the app is running, `cargo build` cannot replace `target\debug\syndicate.exe`; build to another folder with `CARGO_TARGET_DIR` instead of stopping it.
 - `cargo run --example article_audit -- --fetch` saves news pages to `tests/fixtures/articles/` (git-ignored: publishers own them) and scores the article reader; keep the average at 98 or more.
 - Format with `cargo fmt`; CI (`.github/workflows/ci.yml`) checks formatting, clippy and tests on Windows.

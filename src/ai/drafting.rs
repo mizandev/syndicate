@@ -132,6 +132,7 @@ pub async fn run_drafting_once(
         .map(|v| v.trim() != "false")
         .unwrap_or(true);
 
+    let choices = crate::ai::models::model_choices(db);
     let mut report = DraftingReport::default();
     for niche in db.list_niches()?.into_iter().filter(|n| n.is_active) {
         report.niches_checked += 1;
@@ -140,7 +141,7 @@ pub async fn run_drafting_once(
             .filter(|s| !s.chain.is_empty())
             .unwrap_or_else(default_rewrite_settings);
         let settings = LlmTaskSettings {
-            chain: effective_chain(&settings.chain),
+            chain: effective_chain(&settings.chain, &choices),
             ..settings
         };
         let translate = db
@@ -148,7 +149,7 @@ pub async fn run_drafting_once(
             .filter(|s| !s.chain.is_empty())
             .unwrap_or_else(default_translate_settings);
         let translate = LlmTaskSettings {
-            chain: effective_chain(&translate.chain),
+            chain: effective_chain(&translate.chain, &choices),
             ..translate
         };
         let use_bridge = bridge_enabled;
@@ -205,13 +206,23 @@ fn default_rewrite_settings() -> LlmTaskSettings {
 
 /// Orders a provider chain so free-tier cloud providers always run first and local
 /// Ollama is only ever the last resort. Configured cloud entries keep their order; any of
-/// Groq, Gemini and Cloudflare that are missing are appended with default models, then
-/// the local Ollama entry (configured model, or the default) goes last.
-pub fn effective_chain(configured: &[(LlmProvider, String)]) -> Vec<(LlmProvider, String)> {
+/// Groq, Gemini and Cloudflare that are missing are appended, then a custom
+/// OpenAI-compatible provider when one has a model, then local Ollama last. A model chosen
+/// on the AI Providers screen (`choices`) replaces the configured or default one.
+pub fn effective_chain(
+    configured: &[(LlmProvider, String)],
+    choices: &std::collections::HashMap<LlmProvider, String>,
+) -> Vec<(LlmProvider, String)> {
+    let pick = |provider: LlmProvider, model: &str| {
+        choices
+            .get(&provider)
+            .cloned()
+            .unwrap_or_else(|| model.to_string())
+    };
     let mut chain: Vec<(LlmProvider, String)> = configured
         .iter()
-        .filter(|(p, _)| *p != LlmProvider::Ollama)
-        .cloned()
+        .filter(|(p, _)| !matches!(p, LlmProvider::Ollama | LlmProvider::Custom))
+        .map(|(p, m)| (*p, pick(*p, m)))
         .collect();
     for (provider, model) in [
         (LlmProvider::Groq, DEFAULT_GROQ_MODEL),
@@ -219,15 +230,18 @@ pub fn effective_chain(configured: &[(LlmProvider, String)]) -> Vec<(LlmProvider
         (LlmProvider::Cloudflare, DEFAULT_CLOUDFLARE_MODEL),
     ] {
         if !chain.iter().any(|(p, _)| *p == provider) {
-            chain.push((provider, model.to_string()));
+            chain.push((provider, pick(provider, model)));
         }
+    }
+    if let Some(model) = choices.get(&LlmProvider::Custom) {
+        chain.push((LlmProvider::Custom, model.clone()));
     }
     let local_model = configured
         .iter()
         .find(|(p, _)| *p == LlmProvider::Ollama)
         .map(|(_, m)| m.clone())
         .unwrap_or_else(|| DEFAULT_OLLAMA_MODEL.to_string());
-    chain.push((LlmProvider::Ollama, local_model));
+    chain.push((LlmProvider::Ollama, pick(LlmProvider::Ollama, &local_model)));
     chain
 }
 
@@ -585,7 +599,7 @@ mod tests {
             (LlmProvider::Gemini, "gemini-x".to_string()),
             (LlmProvider::Groq, "groq-x".to_string()),
         ];
-        let chain = effective_chain(&configured);
+        let chain = effective_chain(&configured, &Default::default());
         let providers: Vec<LlmProvider> = chain.iter().map(|(p, _)| *p).collect();
         assert_eq!(
             providers,
@@ -599,7 +613,10 @@ mod tests {
         assert_eq!(chain[0].1, "gemini-x");
         assert_eq!(chain[2].1, DEFAULT_CLOUDFLARE_MODEL);
         assert_eq!(chain[3].1, "qwen2.5");
-        assert_eq!(effective_chain(&[]).last().unwrap().1, DEFAULT_OLLAMA_MODEL);
+        assert_eq!(
+            effective_chain(&[], &Default::default()).last().unwrap().1,
+            DEFAULT_OLLAMA_MODEL
+        );
     }
 
     #[test]

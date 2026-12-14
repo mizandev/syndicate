@@ -222,15 +222,19 @@ pub async fn render_card_png(
             .replace('\\', "/")
     );
 
+    // The browser's own log lines ("bytes written to file", Edge profile warnings) are
+    // not ours to show; a failed render is detected from the missing PNG below.
+    let profile = crate::fetcher::HeadlessProfile::new();
     let status = Command::new(browser)
+        .args(profile.args())
         .args([
-            "--headless",
-            "--disable-gpu",
             "--hide-scrollbars",
             &format!("--window-size={width},{height}"),
             &format!("--screenshot={}", output_png.display()),
             &file_url,
         ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status()
         .await
         .context("failed to execute local headless browser")?;

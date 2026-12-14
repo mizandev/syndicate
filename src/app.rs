@@ -23,6 +23,7 @@ pub enum Route {
     BrandStudio,
     AiProviders,
     FacebookSettings,
+    Settings,
 }
 
 impl Route {
@@ -38,7 +39,8 @@ impl Route {
             "review" => Self::ReviewGate,
             "brand" => Self::BrandStudio,
             "ai" => Self::AiProviders,
-            "facebook" | "settings" => Self::FacebookSettings,
+            "facebook" => Self::FacebookSettings,
+            "settings" => Self::Settings,
             _ => Self::Overview,
         }
     }
@@ -47,10 +49,11 @@ impl Route {
         match self {
             Self::Overview => "Overview",
             Self::NichesAndFeeds => "Niches & Feeds",
-            Self::ReviewGate => "Review Gate",
+            Self::ReviewGate => "Post Review",
             Self::BrandStudio => "Brand Studio",
             Self::AiProviders => "AI Providers",
-            Self::FacebookSettings => "Facebook & Settings",
+            Self::FacebookSettings => "Facebook",
+            Self::Settings => "Settings",
         }
     }
 
@@ -61,7 +64,10 @@ impl Route {
             Self::ReviewGate => "Edit, approve and publish AI drafts",
             Self::BrandStudio => "Each niche's post type and card design",
             Self::AiProviders => "Free-tier AI keys, tried in order",
-            Self::FacebookSettings => "Facebook Pages, automation and app settings",
+            Self::FacebookSettings => {
+                "Facebook Pages, which niche each posts for, and how posts look"
+            }
+            Self::Settings => "Automation, posting times, browser and app settings",
         }
     }
 }
@@ -156,7 +162,13 @@ impl SyndicateCore {
                     .flatten()
                     .map(|s| s.chain)
                     .unwrap_or_default(),
+                &crate::ai::models::model_choices(&self.db),
             ),
+            model_lists: crate::ai::models::saved_model_lists(&self.db),
+            model_set_by_user: crate::ai::models::CHOOSABLE
+                .into_iter()
+                .filter(|p| crate::ai::models::chosen_by_user(&self.db, *p))
+                .collect(),
             master_key_source: self.master_key_source.describe(),
             scheduler_enabled: self
                 .db
@@ -192,6 +204,10 @@ pub struct AppSnapshot {
     pub drafts: Vec<NicheDraft>,
     pub pages: Vec<FacebookPage>,
     pub articles: Vec<CanonicalArticle>,
+    /// Each provider's last fetched model list, best first.
+    pub model_lists: std::collections::HashMap<crate::domain::LlmProvider, Vec<String>>,
+    /// Providers whose model the person picked (the rest use the best listed one).
+    pub model_set_by_user: Vec<crate::domain::LlmProvider>,
     pub ai_keys: Vec<AiKeySummary>,
     /// Effective rewrite chain: free-tier cloud providers first, local Ollama last.
     pub rewrite_chain: Vec<(LlmProvider, String)>,

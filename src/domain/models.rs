@@ -281,6 +281,71 @@ pub struct CanonicalArticle {
     pub fetch_tier: Option<String>,
     pub status: String,
     pub created_at: String,
+    /// Niches whose searches found this article.
+    pub niche_ids: Vec<String>,
+}
+
+/// A news site the user does not want stories from: for one niche, or for all when
+/// `niche_id` is `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockedSource {
+    pub id: i64,
+    pub niche_id: Option<String>,
+    pub domain: Option<String>,
+    pub source_name: Option<String>,
+}
+
+impl BlockedSource {
+    /// What the block shows as: the domain, else the outlet name.
+    pub fn label(&self) -> String {
+        self.domain
+            .clone()
+            .or_else(|| self.source_name.clone())
+            .unwrap_or_default()
+    }
+
+    /// True when a story from `urls` (its link, the outlet's home page) or named
+    /// `source_name` comes from this site. A domain also covers its subdomains.
+    pub fn matches(&self, urls: &[&str], source_name: &str) -> bool {
+        if let Some(domain) = self.domain.as_deref() {
+            let hit = urls
+                .iter()
+                .filter_map(|u| site_domain(u))
+                .any(|host| host == domain || host.ends_with(&format!(".{domain}")));
+            if hit {
+                return true;
+            }
+        }
+        self.source_name.as_deref().is_some_and(|name| {
+            !name.trim().is_empty() && name.trim().eq_ignore_ascii_case(source_name.trim())
+        })
+    }
+
+    /// True for this niche's blocks and the blocks for every niche.
+    pub fn applies_to(&self, niche_id: &str) -> bool {
+        self.niche_id.as_deref().is_none_or(|id| id == niche_id)
+    }
+}
+
+/// The site part of a web address or typed domain, lower case and without "www.":
+/// "https://www.Prothomalo.com/x" and "prothomalo.com" both give "prothomalo.com".
+/// Google News links give `None`, since they don't say which outlet a story is from.
+pub fn site_domain(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let with_scheme = if raw.contains("://") {
+        raw.to_string()
+    } else {
+        format!("https://{raw}")
+    };
+    let host = url::Url::parse(&with_scheme)
+        .ok()?
+        .host_str()?
+        .to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
+    (host.contains('.') && host != "news.google.com").then_some(host)
 }
 
 /// An article linked to a niche that has no draft for that niche yet.

@@ -534,7 +534,7 @@ fn choose_page(db: &Database, draft: &NicheDraft) -> Result<FacebookPage> {
     }
     match pages.as_slice() {
         [only] => Ok(only.clone()),
-        [] => bail!("connect a Facebook Page in Facebook & Settings first"),
+        [] => bail!("connect a Facebook Page on the Facebook screen first"),
         _ => bail!("several Pages are connected but none is assigned to this niche"),
     }
 }

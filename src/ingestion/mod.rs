@@ -121,6 +121,9 @@ pub struct IngestionReport {
     /// Stories skipped because they mention none of the niche's topic keywords.
     #[serde(default)]
     pub off_topic_skipped: usize,
+    /// Stories skipped because their news site is blocked.
+    #[serde(default)]
+    pub blocked_skipped: usize,
     pub article_fetch_failures: usize,
     /// Articles whose Google News date was off from the publisher's own date.
     pub dates_corrected: usize,
@@ -145,6 +148,7 @@ pub async fn run_ingestion_once(
     let client = http_client()?;
     let niches = db.list_niches()?;
     let sources = db.list_sources()?;
+    let blocks = db.list_blocked_sources()?;
     let mut report = IngestionReport::default();
 
     // Search terms are first-class streams and inherit locale from their owning niche.
@@ -178,6 +182,7 @@ pub async fn run_ingestion_once(
                     &niche.name,
                     Some(niche),
                     &keywords,
+                    &blocks,
                     "google_news",
                     browser_override,
                     &mut report,
@@ -212,6 +217,7 @@ pub async fn run_ingestion_once(
             &source.name,
             niche,
             &keywords,
+            &blocks,
             "rss_feed",
             browser_override,
             &mut report,
@@ -230,6 +236,7 @@ async fn ingest_feed(
     fallback_source: &str,
     niche: Option<&Niche>,
     keywords: &[String],
+    blocks: &[crate::domain::BlockedSource],
     discovered_via: &str,
     browser_override: Option<&str>,
     report: &mut IngestionReport,
@@ -260,6 +267,13 @@ async fn ingest_feed(
         }
     };
 
+    // Global blocks, plus this niche's own.
+    let blocks: Vec<&crate::domain::BlockedSource> = blocks
+        .iter()
+        .filter(|b| niche.map_or(b.niche_id.is_none(), |n| b.applies_to(&n.id)))
+        .collect();
+    let blocked = |urls: &[&str], name: &str| blocks.iter().any(|b| b.matches(urls, name));
+
     // Bound per-feed work so one large feed cannot monopolize a manual run.
     // Article extraction remains sequential for now; the cap keeps latency predictable.
     for item in parse_feed_items(&xml).into_iter().take(20) {
@@ -275,6 +289,19 @@ async fn ingest_feed(
                 Err(_) => continue,
             },
         };
+        // Check before the Google link is looked up, so a blocked site costs nothing.
+        let feed_source = if item.source_name.trim().is_empty() {
+            fallback_source
+        } else {
+            item.source_name.as_str()
+        };
+        if blocked(
+            &[item.source_url.as_deref().unwrap_or(""), &absolute_item_url],
+            feed_source,
+        ) {
+            report.blocked_skipped += 1;
+            continue;
+        }
         let resolved = resolve_with_retry(client, &absolute_item_url).await;
         let mut canonical_url = resolved.trim().to_string();
         if let Ok(mut parsed) = url::Url::parse(&canonical_url) {
@@ -282,6 +309,10 @@ async fn ingest_feed(
             canonical_url = parsed.to_string();
         }
         if canonical_url.is_empty() {
+            continue;
+        }
+        if blocked(&[&canonical_url], feed_source) {
+            report.blocked_skipped += 1;
             continue;
         }
 
@@ -371,6 +402,11 @@ async fn ingest_feed(
                 report.article_fetch_failures += 1;
                 fetch_tier = fetched.tier_used.to_string();
             }
+        }
+
+        if blocked(&[&canonical_url], &source_name) {
+            report.blocked_skipped += 1;
+            continue;
         }
 
         // Google News matches loosely (any word of the term, related stories), so a story

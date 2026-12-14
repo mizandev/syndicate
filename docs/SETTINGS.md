@@ -1,6 +1,6 @@
 # Settings Reference
 
-All settings are on **Facebook & Settings**, below Automation. Values are checked before
+All settings are on **Settings**, below Automation. Values are checked before
 they are saved, and the scheduler picks up changes within a minute. Each setting is stored
 in the `global_settings` table under the key shown.
 
