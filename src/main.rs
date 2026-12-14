@@ -1,3 +1,6 @@
+// Release builds are a GUI app with no console window; debug builds keep the console for logs.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! Syndicate desktop entrypoint powered by GPUI Kit (`gpui-kit = "0.12.0"`).
 
 use gpui_kit::assets::Assets;

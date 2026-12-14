@@ -1,0 +1,196 @@
+# Syndicate User Guide
+
+This guide takes you from a fresh install to your first published post, then covers daily
+use, automation and fixing common problems.
+
+- [1. First run](#1-first-run)
+- [2. Add free AI keys](#2-add-free-ai-keys)
+- [3. Set up a niche](#3-set-up-a-niche)
+- [4. Connect a Facebook Page](#4-connect-a-facebook-page)
+- [5. Design your cards](#5-design-your-cards)
+- [6. Daily use: find, write, review, publish](#6-daily-use-find-write-review-publish)
+- [7. Automation](#7-automation)
+- [8. Your data and backups](#8-your-data-and-backups)
+- [9. Troubleshooting](#9-troubleshooting)
+
+---
+
+## 1. First run
+
+Start `syndicate.exe` (or `cargo run --release` from the source folder). The **Overview**
+opens with a **Get Set Up** checklist. Each unfinished step has an **Open** button that takes
+you to the right screen. Work through the steps below in the same order.
+
+Syndicate needs Microsoft Edge (built into Windows) or Google Chrome installed. It uses the
+browser in the background to draw cards and to open news sites that block simple downloads.
+You never see a browser window.
+
+## 2. Add free AI keys
+
+Drafts are written by free AI services. Syndicate tries them in this order and moves on when
+one is out of quota:
+
+1. **Groq**
+2. **Google Gemini**
+3. **Cloudflare Workers AI**
+4. Local **Ollama**, only if you run it yourself (optional, always last)
+
+You need at least one key. Several keys for the same service are rotated, which stretches the
+free quota further.
+
+| Service | How to get a free key |
+| --- | --- |
+| Groq | Sign in at [console.groq.com](https://console.groq.com/keys), open **API Keys**, click **Create API Key**. No card needed. Copy the key straight away; it is shown once. |
+| Google Gemini | Sign in at [aistudio.google.com](https://aistudio.google.com) with a Google account and click **Get API key**. Note: on the free tier Google may use prompts to improve its products. |
+| Cloudflare Workers AI | In the Cloudflare dashboard, create an API token with **Workers AI** access and copy your **Account ID**. The free allowance is 10,000 "neurons" a day, reset at 00:00 UTC. |
+
+Free limits change from time to time; each provider's console shows the current numbers.
+
+In Syndicate, open **AI Providers**, pick the service, give the key a label (for example
+`groq-personal-1`), paste the key and click **Save**. For Cloudflare, also paste the Account
+ID. Keys are encrypted before they are stored.
+
+The **Drafting Order** panel shows which services are ready. When a service hits its rate
+limit, Syndicate rests that key until the limit resets.
+
+## 3. Set up a niche
+
+A niche is one topic you publish about, usually one Facebook Page. Open **Niches & Feeds**.
+
+**Niche Details**
+
+| Field | What it does |
+| --- | --- |
+| Name | Shown in the app and on the Overview. |
+| Country | Two letters, such as `BD`, `IN` or `US`. Picks the local Google News edition. |
+| Description | Optional note for yourself and the AI. |
+| Topic keywords | Comma separated. They keep the AI on topic and help spot the same story from different outlets. |
+| Writing tone | For example "clear and factual" or "friendly and upbeat". |
+| Source line label | The text before outlet names on cards and in the sources comment, such as `Sources:`. |
+| Default hashtags, Max hashtags | Hashtags added to posts, and the most a post may carry. |
+| Source links in first comment | Puts article links in the first comment instead of the caption, which Facebook tends to show to more people. |
+| Active | Paused niches are not searched or drafted. |
+
+**Languages**
+
+- **Post in:** the language your posts are written in.
+- **Search for stories in:** one or more languages to search Google News in. Leave them all
+  off to search only in the posting language. Stories found in another language are
+  translated when drafted.
+
+The line under the pickers says exactly where each search term will be searched, for
+example "Bengali (BD edition), English (US edition)". Urdu and Nepali have no Google News
+edition, so choose another search language for those niches.
+
+**Search Terms**
+
+Each term is searched separately, in every language of the niche. Google search syntax
+works: `"job circular"`, `OR`, `-exclude`, `site:example.com`.
+
+Click **Save Niche** (or **Create Niche**) when done. Use **New Niche** for another topic.
+
+## 4. Connect a Facebook Page
+
+Syndicate posts with a **Page access token**. The steps below give a token that does not
+expire on a timer.
+
+1. Go to [developers.facebook.com](https://developers.facebook.com), create an app (type
+   **Business**) and note its **App ID** and **App Secret**.
+2. Open the **Graph API Explorer**, select your app, and generate a **User token** with these
+   permissions: `pages_show_list`, `pages_manage_posts`, `pages_read_engagement` and
+   `pages_manage_engagement`. You must be an admin of the Page.
+3. Exchange it for a long-lived user token (about 60 days). In a browser, open:
+
+   ```
+   https://graph.facebook.com/oauth/access_token?grant_type=fb_exchange_token&client_id=APP_ID&client_secret=APP_SECRET&fb_exchange_token=SHORT_USER_TOKEN
+   ```
+
+   Do this only on your own PC, because the address contains your App Secret.
+4. With the long-lived user token, open `https://graph.facebook.com/me/accounts?access_token=LONG_USER_TOKEN`.
+   Copy the `access_token` shown for your Page. This Page token has no expiry date.
+5. In Syndicate, open **Facebook & Settings**, paste the Page token and click **Connect Page**.
+   Syndicate asks Facebook which Page it belongs to, stores the token encrypted and links
+   the Page to your niche.
+
+A Page token can still stop working if you change your Facebook password, lose your admin
+role on the Page, or remove the app. Use **Check Token** to test it at any time; if it fails,
+repeat the steps above and connect again.
+
+## 5. Design your cards
+
+Open **Brand Studio** and pick a niche.
+
+- **Post Type:** Branded card (headline over the story's photo, recommended), Source photo,
+  Link preview, or Text only.
+- **Card Layout:** size (square, portrait or wide), the brand name shown on the card, an
+  optional logo file and the headline size.
+- **Colours:** headline, brand name, the two bars under the photo and the divider line. Use
+  hex values such as `#facc15`.
+
+Click **Render Preview** to see a card made from your newest draft (or a sample headline),
+then **Save Branding**. New posts use the saved design.
+
+## 6. Daily use: find, write, review, publish
+
+1. **Search Now** (Overview or Niches & Feeds) fetches new stories. Saved articles appear in
+   the **Article Library**, which you can search and page through.
+2. **Write Drafts** (Overview or Review Gate) asks the AI to write posts for new stories.
+3. In the **Review Gate**, click a draft in the queue:
+   - Edit the **Headline** (used on the card) and **Caption**, then **Save Changes**.
+   - **Preview Card** shows exactly the card that would be posted.
+   - **Approve** queues the draft for the next posting slot. **Publish Now** posts an
+     approved draft immediately. **Reject** removes it from the queue.
+4. Failed drafts are marked in red with Facebook's error. Syndicate retries a failed post up
+   to three times; after that, fix the cause (often the token) and click **Approve Again**.
+
+<p align="center">
+  <img src="screenshots/review.png" width="760" alt="Review Gate" />
+</p>
+
+## 7. Automation
+
+On **Facebook & Settings**, **Automation → Turn On** makes Syndicate, every few minutes:
+
+- search for new stories,
+- add newly found outlets to posts that are already live,
+- write drafts (if **Write drafts automatically** is on),
+- post **approved** drafts one at a time, only inside your posting hours, with a minimum gap
+  between posts and a daily cap.
+
+Automation never posts anything you have not approved. Syndicate must be running for
+automation to work. The **Settings** panels on the same screen control the timing; see the
+[Settings Reference](SETTINGS.md).
+
+## 8. Your data and backups
+
+Everything is stored in one folder:
+
+```
+%LOCALAPPDATA%\syndicate\Syndicate\data
+```
+
+| Item | What it is |
+| --- | --- |
+| `syndicate.db` | All niches, articles, drafts, settings, encrypted keys and tokens |
+| `vault.key` | The key that unlocks your encrypted AI keys and Page tokens |
+| `media\` | Cached photos, rendered cards and previews |
+
+To back up or move to another PC, copy the whole folder while Syndicate is closed. Keep
+`vault.key` with the database: without it, stored keys and tokens cannot be decrypted and
+must be added again. Keep backups private, because `vault.key` unlocks your secrets.
+
+Advanced: set the `SYNDICATE_MASTER_KEY` environment variable to use your own vault key
+instead of `vault.key`, or `SYNDICATE_DATA_DIR` to keep data in another folder.
+
+## 9. Troubleshooting
+
+| Problem | What to do |
+| --- | --- |
+| Search finds nothing | Check the niche is **Active**, has active search terms, and that the language line under **Languages** lists at least one edition. Try a broader term. |
+| Write Drafts does nothing | Add an AI key, or wait: all keys may be resting after a rate limit. The AI Providers screen shows each key's state. |
+| Drafts are in the wrong language | Check **Post in** on the niche. |
+| "No local Microsoft Edge or Google Chrome" | Install Edge or Chrome, or set **Browser for cards** in Settings to the browser's `.exe`. |
+| Card text shows boxes | Syndicate bundles fonts for Latin, Bengali, Devanagari, Arabic and Tamil scripts. Other scripts (for example Chinese) fall back to Windows fonts. |
+| Publishing fails with error 190 | The Page token is invalid or expired. Get a new one (section 4) and connect again. |
+| Publishing fails with error 200 or 10 | The token is missing a permission. Generate it again with all four permissions in section 4. |
+| Nothing posts automatically | Automation must be on, Syndicate must be running, the time must be inside **Posting hours**, the daily cap not reached, and drafts must be **Approved**. The Overview shows the last automatic run. |

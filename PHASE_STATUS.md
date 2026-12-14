@@ -1,5 +1,7 @@
 # Syndicate implementation status
 
+> Historical notes from the early phases. Current status is in [CHANGELOG.md](CHANGELOG.md) and the Status section of [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 This file tracks implementation work against the desktop-first roadmap.
 
 ## Changes in this iteration

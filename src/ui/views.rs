@@ -361,6 +361,7 @@ where
 /// Articles shown per page in the library.
 pub const ARTICLES_PER_PAGE: usize = 25;
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_niches_and_feeds(
     snapshot: &AppSnapshot,
     niche_editor: AnyElement,

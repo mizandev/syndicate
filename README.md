@@ -1,65 +1,117 @@
-# Syndicate
+<p align="center">
+  <img src="assets/brand/syndicate-256.png" width="112" alt="Syndicate logo" />
+</p>
 
-**Syndicate** is a zero-cost, native desktop workstation built with **Rust** and **[GPUI Kit](https://gpui-kit.com/)** (`gpui-kit = "0.12.0"`) for discovering, transforming, visually branding, and publishing **niche interests to Facebook Pages**.
+<h1 align="center">Syndicate</h1>
 
-Derived and generalized from [Echosphere](file:///c:/Users/Hello/projects/echosphere), Syndicate moves the entire content pipeline onto your desktop so your ongoing operating cost stays **\$0/month**.
+<p align="center">
+  A Windows desktop app that finds news in your niche, writes Facebook posts with free AI,
+  designs a branded card for each one, and publishes to your Facebook Pages after you approve.
+  <br />
+  Everything runs on your PC. There is no monthly bill.
+</p>
 
----
-
-## Zero-Cost Stack (\$0/Month)
-
-| Layer | Technology | Why It Costs \$0 |
-| :--- | :--- | :--- |
-| **Desktop UI** | `gpui-kit = "0.12.0"` (`gpui` + `gpui-component`) | Native 120 FPS GPU window; no Electron/WebView runtime |
-| **Database** | Local SQLite (`rusqlite` bundled, WAL mode) | Unlimited local storage & queries; zero D1/cloud quotas |
-| **Ingestion** | Native `reqwest` + Google News builder + `batchexecute` resolver | Runs from your machine; no cloud scraping workers |
-| **WAF / Card Renderer** | Local headless Edge / Chrome (`msedge.exe` / `chrome.exe`) | Uses browser already installed on OS instead of Browserless/Render |
-| **AI Pipeline** | Local **Ollama** + rotated free-tier **Groq / Gemini / CF** keys | Free-tier quotas + offline local inference |
-| **Media & Delivery** | Local disk cache + Facebook Graph API binary multipart upload | Photos upload straight to `/{page_id}/photos` with zero CDN/R2 bill |
-| **Vault Security** | AES-GCM-256 (`v1-aes-gcm`) DEK/KEK envelope encryption | Native Rust `aes-gcm` + `sha2` |
+<p align="center">
+  <img src="docs/screenshots/overview.png" width="820" alt="Syndicate Overview screen" />
+</p>
 
 ---
 
-## Prerequisites (Windows)
+## What it does
 
-Per [GPUI Kit's Installation Guide](https://gpui-kit.com/docs/installation/):
-1. **Visual Studio 2022 Build Tools** (or Community) with the **Desktop development with C++** workload (MSVC + Windows SDK).
-2. **CMake** installed and available on `PATH` (`cmake --version`).
-3. **Rust 1.92+** using the **MSVC** toolchain (`x86_64-pc-windows-msvc`):
-   ```powershell
-   winget install Rustlang.Rustup Kitware.CMake Microsoft.VisualStudio.2022.BuildTools
-   rustup default stable-x86_64-pc-windows-msvc
-   ```
+1. **Finds stories.** Each niche has search terms. Syndicate searches Google News for them, in
+   one or several languages, plus any RSS feeds you add, and saves the articles locally.
+2. **Merges duplicates.** When several outlets report the same story, they are merged into
+   one, and every outlet is credited.
+3. **Writes drafts.** Free-tier AI (Groq, then Google Gemini, then Cloudflare Workers AI)
+   rewrites each story as a Facebook post in the niche's language and tone. A local Ollama
+   model is used only as a last resort, if you run one.
+4. **Waits for you.** Nothing is posted until you approve it in the Review Gate, where you can
+   edit the headline and caption and preview the card.
+5. **Publishes.** Approved drafts go to the niche's Facebook Page as a branded card, the
+   source photo, a link preview or plain text, with source links in the first comment.
+6. **Keeps posts current.** If another outlet covers a story you already posted, it is added
+   to that post's sources.
+7. **Runs on a schedule, if you want.** Automation searches, drafts and posts approved drafts
+   inside your posting hours, spaced out and capped per day.
 
----
+## Languages
 
-## Quick Start
+Syndicate posts and searches in English, Bengali, Hindi, Marathi, Tamil, Arabic, Spanish,
+French, Portuguese, German, Italian, Indonesian, Malay, Turkish and Russian. Urdu and Nepali
+can be posting languages; Google News has no edition to search them in.
+
+A niche can search in several languages at once and post in one. Cards use fonts bundled with
+the app (Noto), so Bengali, Devanagari, Arabic-script and Tamil headlines render correctly on
+any PC, and Arabic-script headlines run right to left.
+
+<p align="center">
+  <img src="docs/screenshots/cards.png" width="520" alt="Cards in Bengali, Hindi, Arabic and Tamil" />
+</p>
+
+## Zero cost by design
+
+| Part | How it stays free |
+| --- | --- |
+| Database | SQLite file on your PC |
+| Article fetching | Direct from your PC, with your installed Edge or Chrome as a fallback |
+| Card design | Rendered by your installed Edge or Chrome in the background |
+| AI writing | Free tiers of Groq, Gemini and Cloudflare Workers AI, rotated across keys |
+| Images | Uploaded straight to Facebook from your disk, no cloud storage |
+| Secrets | AI keys and Page tokens are encrypted (AES-256-GCM) before they are saved |
+
+## Get started
+
+Read the **[User Guide](docs/USER_GUIDE.md)**. In short:
+
+1. Build and run the app (below).
+2. **AI Providers:** add at least one free key.
+3. **Niches & Feeds:** set up a niche, its languages and search terms.
+4. **Facebook & Settings:** connect your Page with a Page access token.
+5. Click **Search Now**, then **Write Drafts**, then review and approve in the **Review Gate**.
+
+### Build from source (Windows)
+
+You need:
+
+- Visual Studio 2022 Build Tools with **Desktop development with C++** (MSVC and Windows SDK)
+- CMake on `PATH`
+- Rust with the MSVC toolchain
 
 ```powershell
-# Verify compilation & run unit tests
-cargo check
-cargo test
-
-# Launch the Syndicate desktop app
-cargo run
+winget install Rustlang.Rustup Kitware.CMake Microsoft.VisualStudio.2022.BuildTools
+rustup default stable-x86_64-pc-windows-msvc
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full architecture overview and Echosphere-to-Syndicate migration map.
+Then, in this folder:
 
-## Article Extraction
+```powershell
+cargo run --release
+```
 
-Syndicate includes a platform-independent native Rust HTML extraction module at
-`src/extraction`. It extracts canonical URLs, title, author, publication date,
-OpenGraph metadata, JSON-LD article bodies, and paragraph-based article text
-from HTML already fetched by the fetcher layer. It uses the existing `scraper`
-dependency and does not require Python, Node.js, or a browser. A browser remains
-an optional fetch fallback for JavaScript-rendered or WAF-protected pages.
+The app is then at `target\release\syndicate.exe`. Microsoft Edge (built into Windows) or
+Google Chrome must be installed for card rendering.
 
-Run extraction unit tests with `cargo test extraction::`.
+## Documentation
 
+- [User Guide](docs/USER_GUIDE.md): first run, free keys, Facebook tokens, daily use, troubleshooting
+- [Settings Reference](docs/SETTINGS.md): every setting and what it changes
+- [Architecture](docs/ARCHITECTURE.md): how the code is organised
+- [Changelog](CHANGELOG.md)
+- [AGENTS.md](AGENTS.md): rules for contributors and coding agents
 
-## Niche search configuration
+## Development
 
-Google News RSS is the default discovery provider for every niche. Search terms are stored as independent records in `niche_search_terms` and inherit the niche's target language and country. Syndicate generates the Google News RSS URL automatically; users do not need to paste a feed URL. Direct RSS/Atom URLs remain optional additional sources.
+```powershell
+cargo check
+cargo test
+cargo clippy --all-targets
+```
 
-The `0002_niche_search_terms.sql` migration converts existing niche keywords and niche-scoped legacy Google News sources into search-term records. The desktop Niche & Feeds view previews generated URLs and currently supports adding terms to the first configured niche. Full niche selection and edit/pause/delete controls remain on the implementation roadmap.
+Two environment variables help when developing:
+
+- `SYNDICATE_DATA_DIR` runs the app against another data folder, such as a demo profile.
+- `SYNDICATE_START_ROUTE` opens a screen at launch: `overview`, `niches`, `review`, `brand`,
+  `ai` or `facebook`.
+
+Built with [GPUI Kit](https://gpui-kit.com/) (`gpui-kit = "0.12.0"`).

@@ -64,49 +64,35 @@ Core principles:
 
 ```text
 syndicate/
-├── Cargo.toml
-├── README.md
-├── AGENTS.md
-├── docs/
-│   └── ARCHITECTURE.md
-├── migrations/
-│   └── 0001_init.sql
+├── Cargo.toml, build.rs         # build.rs embeds the Windows icon (resource 1)
+├── README.md, CHANGELOG.md, AGENTS.md
+├── assets/
+│   ├── brand/                   # Logo SVG/PNG, syndicate.ico, syndicate.rc
+│   └── fonts/                   # Bundled Noto card fonts (OFL)
+├── docs/                        # ARCHITECTURE, USER_GUIDE, SETTINGS, screenshots/
+├── migrations/                  # 0001_init.sql ... 0010_fetch_languages.sql
 └── src/
-    ├── main.rs                  # gpui_kit::application() entrypoint + Assets + Root window
-    ├── app.rs                   # App state, active route, SQLite + tokio runtime bridge
-    ├── domain/
-    │   └── models.rs            # Niche, Source, CanonicalItem, Draft, FacebookPage, DeliveryLog
-    ├── db/
-    │   └── mod.rs               # Local SQLite connection pool, migrations, settings & CRUD
-    ├── crypto/
-    │   └── envelope.rs          # v1-aes-gcm AES-GCM-256 DEK/KEK envelope encryption + SHA-256
-    ├── ingestion/
-    │   ├── mod.rs
-    │   ├── google_news.rs       # Declarative Google News RSS URL builder
-    │   └── discovery.rs         # RSS/Atom feed auto-discovery
-    ├── fetcher/
-    │   ├── mod.rs
-    │   ├── url_resolver.rs      # Google News batchexecute Fbv4je resolver
-    │   └── web_fetcher.rs       # Direct reqwest + WAF check + local headless Edge/Chrome
-    ├── parser/
-    │   ├── mod.rs
-    │   ├── rss.rs               # RSS 2.0 / Atom 1.0 parser
-    │   └── title_cleaner.rs     # Outlet suffix stripping & entity decoding
-    ├── ai/
-    │   ├── mod.rs
-    │   ├── pool.rs              # Multi-provider / multi-account rotation & 429 cooldowns
-    │   ├── prompts.rs           # Generalized multi-niche prompt builder
-    │   └── runner.rs            # OpenAI-compatible client (Ollama / Groq / Gemini / CF)
-    ├── renderer/
-    │   ├── mod.rs
-    │   └── card.rs              # 3-grid HTML template + local headless Edge/Chrome screenshot
-    ├── publisher/
-    │   ├── mod.rs
-    │   └── facebook.rs          # Meta Graph API publisher (photo, gallery, link, text, comments)
+    ├── main.rs                  # gpui_kit::application() entrypoint
+    ├── app.rs                   # SyndicateCore (db, runtime, vault key, scheduler), AppSnapshot, Route
+    ├── i18n.rs                  # Languages, scripts, verified Google News editions
+    ├── scheduler.rs             # Automation loop: search, live-post sync, drafting, paced publishing
+    ├── domain/models.rs         # Niche, CanonicalArticle, NicheDraft, FacebookPage, settings types
+    ├── db/mod.rs                # SQLite connection, versioned migrations, settings & CRUD
+    ├── crypto/                  # envelope.rs (AES-GCM DEK/KEK), vault.rs (master key)
+    ├── ingestion/               # Google News URLs, feed ingestion, fuzzy dedupe, discovery
+    ├── fetcher/                 # batchexecute resolver, direct fetch + headless browser fallback
+    ├── parser/, extraction/     # RSS/Atom parsing, title cleaning, article extraction
+    ├── ai/                      # pool, runner, drafting (provider chain), language detection
+    ├── media/                   # Image inspection
+    ├── renderer/                # card.rs (3-grid HTML -> PNG via Edge/Chrome), fonts.rs
+    ├── publisher/               # facebook.rs (Graph API), pipeline.rs (publish, previews, live sync)
     └── ui/
-        ├── mod.rs
-        ├── shell.rs             # GPUI Kit Sidebar + Top Bar + Active View Router
-        └── views.rs             # Overview, Niches & Feeds, Review Gate, Brand Studio, AI, FB & Settings
+        ├── shell.rs             # Sidebar, routing, background tasks
+        ├── views.rs             # Overview, Niches & Feeds, Review queue, AI Providers, Facebook
+        ├── niches.rs            # Niche editor entity
+        ├── brand.rs             # Brand Studio entity
+        ├── draft_editor.rs      # Review Gate draft editor entity
+        └── settings.rs          # Validated settings panel entity
 ```
 
 ---
@@ -128,5 +114,8 @@ Phases 0–5 are wired end to end:
 - **AI drafting** (`src/ai/drafting.rs`): Groq → Gemini → Cloudflare Workers AI first, local Ollama last; Bengali sources go through Echosphere's English bridge (bn → en → bn); keys managed on the AI Providers screen and encrypted with the vault key (`src/crypto/vault.rs`).
 - **Publishing** (`src/publisher/pipeline.rs`): approve → 3-grid card via local Edge/Chrome → Page post → sources in first comment → `delivery_logs`; failures retry 3× then land in Failed. New outlets for a live story are added to the post (Echosphere `updator.py`).
 - **Automation** (`src/scheduler.rs`): opt-in loop for ingest → live sync → draft, and paced publishing of approved drafts inside a posting window.
+
+- **Languages** (`src/i18n.rs`): niches post in one language and search Google News in one or more; each language maps to verified editions. Cards embed bundled Noto fonts per script (`src/renderer/fonts.rs`).
+- **UI**: stateful screens (niche editor, Brand Studio, draft editor, settings) are their own GPUI entities that emit events to the shell, which refreshes its snapshot.
 
 Deliberately not ported from Echosphere: Telegram review bot, entity/history research, competitor tracking, R2/S3 storage and proxy pools, reels/video, AI image generation.
