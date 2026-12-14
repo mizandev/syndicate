@@ -1,7 +1,7 @@
 //! Main GPUI Kit desktop window shell for Syndicate.
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Sizable, Theme, ThemeMode,
+    ActiveTheme, IconName, Sizable, Theme, ThemeMode,
     button::Button,
     input::{InputEvent, InputState},
     sidebar::{
@@ -518,6 +518,18 @@ impl SyndicateShell {
     }
 }
 
+/// The Syndicate logo, compiled into the binary.
+fn app_logo() -> std::sync::Arc<Image> {
+    static LOGO: std::sync::OnceLock<std::sync::Arc<Image>> = std::sync::OnceLock::new();
+    LOGO.get_or_init(|| {
+        std::sync::Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            include_bytes!("../../assets/brand/syndicate-64.png").to_vec(),
+        ))
+    })
+    .clone()
+}
+
 fn open_external_url(raw_url: &str) -> anyhow::Result<()> {
     let parsed = url::Url::parse(raw_url)?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -593,18 +605,7 @@ impl Render for SyndicateShell {
                     .w(px(240.))
                     .header(
                         SidebarHeader::new()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .size_8()
-                                    .flex_shrink_0()
-                                    .rounded(cx.theme().radius)
-                                    .bg(cx.theme().sidebar_primary)
-                                    .text_color(cx.theme().sidebar_primary_foreground)
-                                    .child(Icon::new(IconName::GalleryVerticalEnd)),
-                            )
+                            .child(img(app_logo()).size_8().flex_shrink_0())
                             .when(!icon_collapsed, |this| {
                                 this.child(
                                     v_flex()
@@ -615,7 +616,7 @@ impl Render for SyndicateShell {
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child("$0 FB Niche Desk"),
+                                                .child("Facebook Page studio"),
                                         ),
                                 )
                             }),

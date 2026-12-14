@@ -56,13 +56,13 @@ impl Route {
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Self::Overview => "Zero-cost desktop mission control and local pipeline health",
-            Self::NichesAndFeeds => "Configure niche interests, Google News queries, and RSS feeds",
-            Self::ReviewGate => "Approve, edit, and publish curated drafts to Facebook Pages",
-            Self::BrandStudio => "Customize 3-grid visual cards and per-niche post formats",
-            Self::AiProviders => "Manage local Ollama and free-tier Groq / Gemini / CF key pools",
+            Self::Overview => "What needs you today, and how the pipeline is doing",
+            Self::NichesAndFeeds => "Niches, their languages and search terms, and saved articles",
+            Self::ReviewGate => "Edit, approve and publish AI drafts",
+            Self::BrandStudio => "Each niche's post type and card design",
+            Self::AiProviders => "Free-tier AI keys, tried in order",
             Self::FacebookSettings => {
-                "Manage Facebook Page tokens, Graph API version, and scheduler"
+                "Facebook Pages, automation and app settings"
             }
         }
     }

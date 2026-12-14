@@ -6,7 +6,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputState},
-    label::Label,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -46,6 +45,14 @@ pub fn stat_card(
                 .text_color(cx.theme().muted_foreground)
                 .child(hint),
         )
+}
+
+/// Small secondary text used for descriptions inside panels.
+pub fn note_text(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
 }
 
 /// Shared bordered container panel.
@@ -283,7 +290,7 @@ where
         .child(
             section_panel("Niches", cx)
                 .when(snapshot.niches.is_empty(), |this| {
-                    this.child(Label::new("No niches yet. Create one in Niches & Feeds."))
+                    this.child(note_text("No niches yet. Create one in Niches & Feeds.", cx))
                 })
                 .children(snapshot.niches.iter().enumerate().map(|(ix, niche)| {
                     let page = snapshot
@@ -502,7 +509,7 @@ pub fn render_niches_and_feeds(
                                 .label("Open Source")
                                 .on_click(move |_, window, cx| open_source(source_url.clone(), window, cx))))
                 }))
-                .when(snapshot.articles.is_empty(), |this| this.child(Label::new("No articles discovered yet. Run ingestion to retrieve articles from active feeds."))),
+                .when(snapshot.articles.is_empty(), |this| this.child(note_text("No articles yet. Click Search Now above to find stories.", cx))),
         )
         .child(
             section_panel("Configured Ingestion Sources", cx).children(
@@ -699,15 +706,28 @@ pub fn render_ai_providers(
                     }),
             ),
         )
-        .child(Input::new(form.name))
-        .child(Input::new(form.key))
+        .child(note_text(match form.provider {
+            LlmProvider::Groq => "Free key: sign in at console.groq.com, open API Keys, create a key.",
+            LlmProvider::Gemini => "Free key: sign in at aistudio.google.com with a Google account, click Get API key.",
+            LlmProvider::Cloudflare => "Free tier: in the Cloudflare dashboard, create an API token with Workers AI access, and copy your Account ID.",
+            _ => "",
+        }, cx))
+        .child(
+            h_flex()
+                .gap_2()
+                .child(div().w(px(220.)).child(Input::new(form.name)))
+                .child(div().flex_1().child(Input::new(form.key))),
+        )
         .when(form.provider == LlmProvider::Cloudflare, |this| this.child(Input::new(form.account)))
         .child(
-            Button::new("save-ai-key")
-                .primary()
-                .icon(IconName::Plus)
-                .label(format!("Save {} Key", provider_label(form.provider)))
-                .on_click(move |_, window, cx| save(window, cx)),
+            h_flex().child(
+                Button::new("save-ai-key")
+                    .small()
+                    .primary()
+                    .icon(IconName::Plus)
+                    .label(format!("Save {} Key", provider_label(form.provider)))
+                    .on_click(move |_, window, cx| save(window, cx)),
+            ),
         )
         .child(
             div()
@@ -718,7 +738,7 @@ pub fn render_ai_providers(
 
     let keys_panel = section_panel("Stored Keys", cx)
         .when(snapshot.ai_keys.is_empty(), |this| {
-            this.child(Label::new("No keys yet. Add a Groq, Gemini or Cloudflare key above to start drafting."))
+            this.child(note_text("No keys yet. Add a Groq, Gemini or Cloudflare key above to start drafting.", cx))
         })
         .children(snapshot.ai_keys.iter().map(|key| {
             let id = key.id;
@@ -793,21 +813,25 @@ pub fn render_facebook_settings(
         .gap_4()
         .child(
             section_panel("Connect a Facebook Page", cx)
-                .child(Label::new("Paste a Page Access Token. Syndicate asks Facebook which Page it belongs to, then stores it encrypted and assigns it to your niche."))
-                .child(Input::new(token_input))
+                .child(note_text("Paste a Page access token. Syndicate asks Facebook which Page it belongs to, stores the token encrypted and links the Page to your niche. The user guide explains how to get a long-lived token for free.", cx))
                 .child(
-                    Button::new("connect-fb-page")
-                        .primary()
-                        .icon(IconName::Plus)
-                        .label(if page_task_running { "Checking..." } else { "Connect Page" })
-                        .disabled(page_task_running)
-                        .on_click(move |_, window, cx| connect(window, cx)),
+                    h_flex()
+                        .gap_2()
+                        .child(div().flex_1().child(Input::new(token_input)))
+                        .child(
+                            Button::new("connect-fb-page")
+                                .primary()
+                                .icon(IconName::Plus)
+                                .label(if page_task_running { "Checking..." } else { "Connect Page" })
+                                .disabled(page_task_running)
+                                .on_click(move |_, window, cx| connect(window, cx)),
+                        ),
                 ),
         )
         .child(
             section_panel("Connected Facebook Pages", cx)
                 .when(snapshot.pages.is_empty(), |this| {
-                    this.child(Label::new("No Facebook Pages connected yet."))
+                    this.child(note_text("No Facebook Pages connected yet.", cx))
                 })
                 .children(snapshot.pages.iter().enumerate().map(|(ix, page)| {
                     let check = on_check.clone();
@@ -859,19 +883,26 @@ pub fn render_facebook_settings(
         )
         .child(
             section_panel("Automation", cx)
-                .child(Label::new(format!(
-                    "When on: every {} minutes Syndicate fetches feeds, adds new outlets to live posts and drafts new articles. Approved drafts are posted one at a time between {:02}:00 and {:02}:00, at least {} minutes apart, up to {} a day. Nothing is posted without your approval.",
-                    snapshot.poll_interval_minutes,
-                    policy.window_start_hour,
-                    policy.window_end_hour,
-                    policy.min_gap_minutes,
-                    policy.max_posts_per_day
-                )))
                 .child(
-                    Button::new("toggle-automation")
-                        .when(!enabled, |b| b.primary())
-                        .label(if enabled { "Turn Automation Off" } else { "Turn Automation On" })
-                        .on_click(move |_, window, cx| set_automation(!enabled, window, cx)),
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(note_text(format!(
+                            "When on, every {} minutes Syndicate searches for stories, adds new outlets to live posts and writes drafts. Approved drafts are posted one at a time between {:02}:00 and {:02}:00, at least {} minutes apart, up to {} a day. Nothing is posted without your approval. Change these under Automatic Posting below.",
+                            snapshot.poll_interval_minutes,
+                            policy.window_start_hour,
+                            policy.window_end_hour,
+                            policy.min_gap_minutes,
+                            policy.max_posts_per_day
+                        ), cx)))
+                        .child(
+                            Button::new("toggle-automation")
+                                .small()
+                                .when(!enabled, |b| b.primary())
+                                .icon(if enabled { IconName::CircleX } else { IconName::Check })
+                                .label(if enabled { "Turn Off" } else { "Turn On" })
+                                .on_click(move |_, window, cx| set_automation(!enabled, window, cx)),
+                        ),
                 )
                 .child(
                     div()
@@ -884,9 +915,9 @@ pub fn render_facebook_settings(
                 ),
         )
         .child(
-            section_panel("Local Runtime Paths", cx)
-                .child(Label::new(format!("SQLite Database: {db_path}")))
-                .child(Label::new("Graph API Policy: Targets Facebook Pages via /{page_id}/photos and /{page_id}/feed (Meta deprecated Groups API in v19+).")),
+            section_panel("Where Your Data Lives", cx)
+                .child(note_text(format!("Database: {db_path}"), cx))
+                .child(note_text("Images and cards are kept in the media folder next to it. Back up this folder (including vault.key) to move Syndicate to another PC.", cx)),
         )
 }
 

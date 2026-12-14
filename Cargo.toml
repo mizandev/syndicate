@@ -41,6 +41,10 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+[build-dependencies]
+# Embeds the app icon into syndicate.exe on Windows
+embed-resource = "3"
+
 # Speed up GPUI Kit & rendering dependencies in debug builds (recommended by gpui-kit)
 [profile.dev.package]
 gpui-pre = { opt-level = 3 }
