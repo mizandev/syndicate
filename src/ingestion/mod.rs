@@ -9,17 +9,23 @@ pub use google_news::{
 
 use crate::domain::{Niche, NicheSearchTerm};
 
-/// Builds the default Google News RSS stream for a niche search term.
-/// Search terms inherit the niche's country and editorial language.
-pub fn build_niche_search_url(niche: &Niche, term: &NicheSearchTerm) -> String {
-    build_google_news_url(&GoogleNewsOptions {
-        query: term.term.clone(),
-        language: Some(niche.target_language.clone()),
-        country: Some(niche.target_country.clone()),
-        edition: None,
-        modifiers: Default::default(),
-    })
-    .url
+/// Builds the Google News RSS streams for a niche search term: one per language the
+/// niche searches in, each using the verified edition closest to the niche's country.
+pub fn build_niche_search_urls(niche: &Niche, term: &NicheSearchTerm) -> Vec<String> {
+    crate::i18n::effective_fetch_languages(&niche.fetch_languages, &niche.target_language)
+        .iter()
+        .filter_map(|code| crate::i18n::news_edition(code, &niche.target_country))
+        .map(|edition| {
+            build_google_news_url(&GoogleNewsOptions {
+                query: term.term.clone(),
+                language: Some(edition.hl.to_string()),
+                country: Some(edition.gl.to_string()),
+                edition: Some(edition.ceid.to_string()),
+                modifiers: Default::default(),
+            })
+            .url
+        })
+        .collect()
 }
 
 /// Result summary for one manual or scheduled ingestion pass.
@@ -60,18 +66,19 @@ pub async fn run_ingestion_once(
             .into_iter()
             .filter(|t| t.is_active)
         {
-            let feed_url = build_niche_search_url(niche, &term);
-            ingest_feed(
-                db,
-                &client,
-                &feed_url,
-                &niche.name,
-                Some(niche),
-                "google_news",
-                browser_override,
-                &mut report,
-            )
-            .await?;
+            for feed_url in build_niche_search_urls(niche, &term) {
+                ingest_feed(
+                    db,
+                    &client,
+                    &feed_url,
+                    &niche.name,
+                    Some(niche),
+                    "google_news",
+                    browser_override,
+                    &mut report,
+                )
+                .await?;
+            }
         }
     }
 

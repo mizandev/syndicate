@@ -208,7 +208,9 @@ pub fn render_niches_and_feeds(
                 .children(snapshot.search_terms.iter().map(|term| {
                     let niche = snapshot.niches.iter().find(|n| n.id == term.niche_id);
                     let niche_name = niche.map(|n| n.name.as_str()).unwrap_or("Unknown niche");
-                    let generated_url = niche.map(|n| crate::ingestion::build_niche_search_url(n, term)).unwrap_or_default();
+                    let generated_url = niche
+                        .map(|n| crate::ingestion::build_niche_search_urls(n, term).join("  \n"))
+                        .unwrap_or_default();
                     let term_id = term.id;
                     let is_active = term.is_active;
                     let toggle = on_toggle_search_term.clone();

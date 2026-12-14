@@ -54,16 +54,7 @@ pub fn detect_language(text: &str) -> DetectedLanguage {
 
 /// Human-readable name for a niche's ISO language code.
 pub fn language_name(iso: &str) -> &str {
-    match iso.trim().to_ascii_lowercase().as_str() {
-        "bn" => "Bengali",
-        "en" => "English",
-        "hi" => "Hindi",
-        "ur" => "Urdu",
-        "ar" => "Arabic",
-        "es" => "Spanish",
-        "fr" => "French",
-        _ => iso,
-    }
+    crate::i18n::language(iso).map(|l| l.name).unwrap_or(iso)
 }
 
 #[cfg(test)]

@@ -76,6 +76,12 @@ pub fn build_brand_card_html(req: &CardRenderRequest<'_>) -> String {
         })
         .unwrap_or_default();
 
+    let all_text = format!(
+        "{} {} {} {}",
+        req.headline, req.branding.brand_text, req.date_label, req.source_label
+    );
+    let (font_faces, font_family) = super::fonts::card_font_css(&all_text);
+    let headline_dir = if super::fonts::is_rtl(req.headline) { "rtl" } else { "ltr" };
     let headline = html_escape(req.headline);
     let brand_text = html_escape(&req.branding.brand_text);
     let date_label = html_escape(req.date_label);
@@ -87,12 +93,13 @@ pub fn build_brand_card_html(req: &CardRenderRequest<'_>) -> String {
 <head>
 <meta charset="utf-8" />
 <style>
+{font_faces}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   body {{
     width: {width}px;
     height: {height}px;
     overflow: hidden;
-    font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans Bengali", sans-serif;
+    font-family: {font_family};
     display: flex;
     flex-direction: column;
     background: #020617;
@@ -155,7 +162,7 @@ pub fn build_brand_card_html(req: &CardRenderRequest<'_>) -> String {
   <div class="grid1">
     <div class="scrim"></div>
     <div class="headline-wrap">
-      <div class="headline">{headline}</div>
+      <div class="headline" dir="{headline_dir}">{headline}</div>
     </div>
   </div>
   <div class="grid2">

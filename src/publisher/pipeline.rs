@@ -797,22 +797,32 @@ mod render_tests {
         let db = Database::open_in_memory().unwrap();
         let branding = db.niche_branding("niche-tech-ai").unwrap();
         let dir = std::env::temp_dir().join(format!("syndicate-card-{}", uuid::Uuid::new_v4()));
-        let out = dir.join("card.png");
-        let request = CardRenderRequest {
-            headline: "৫ হাজার শিক্ষক নিয়োগের বিজ্ঞপ্তি প্রকাশ",
-            date_label: "14 Dec 2026",
-            source_label: "Sources: Prothom Alo",
-            background_path: None,
-            branding: &branding,
-        };
-        let path = render_card_png(&request, &out, None).await.unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        let dims = parse_image_dimensions(&bytes).unwrap();
-        assert_eq!((dims.width, dims.height), (1080, 1080));
-        let _ = std::fs::copy(
-            &path,
-            std::env::temp_dir().join("syndicate-card-sample.png"),
-        );
+        // One headline per bundled script; samples are kept in %TEMP% for eyeballing.
+        let headlines = [
+            ("bn", "৫ হাজার শিক্ষক নিয়োগের বিজ্ঞপ্তি প্রকাশ"),
+            ("hi", "सरकारी नौकरियों में 5,000 नई भर्तियों की घोषणा"),
+            ("ar", "الإعلان عن 5000 وظيفة جديدة للمعلمين"),
+            ("ta", "5,000 ஆசிரியர் பணியிடங்கள் அறிவிப்பு"),
+            ("en", "Government announces 5,000 new teacher posts"),
+        ];
+        for (code, headline) in headlines {
+            let request = CardRenderRequest {
+                headline,
+                date_label: "14 Dec 2026",
+                source_label: "Sources: Prothom Alo",
+                background_path: None,
+                branding: &branding,
+            };
+            let out = dir.join(format!("card-{code}.png"));
+            let path = render_card_png(&request, &out, None).await.unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            let dims = parse_image_dimensions(&bytes).unwrap();
+            assert_eq!((dims.width, dims.height), (1080, 1080));
+            let _ = std::fs::copy(
+                &path,
+                std::env::temp_dir().join(format!("syndicate-card-sample-{code}.png")),
+            );
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

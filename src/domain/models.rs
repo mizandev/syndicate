@@ -121,6 +121,9 @@ pub struct Niche {
     pub target_language: String,
     /// ISO 3166-1 alpha-2 country used for Google News edition routing.
     pub target_country: String,
+    /// Languages to search Google News in; empty means `target_language` only.
+    #[serde(default)]
+    pub fetch_languages: Vec<String>,
     pub tone_style: String,
     pub default_hashtags: Vec<String>,
     pub max_hashtags: usize,

@@ -28,6 +28,7 @@ const VERSIONED_MIGRATIONS: &[(&str, &str)] = &[
     ("0007_language_bridge", include_str!("../../migrations/0007_language_bridge.sql")),
     ("0008_live_source_sync", include_str!("../../migrations/0008_live_source_sync.sql")),
     ("0009_scheduler", include_str!("../../migrations/0009_scheduler.sql")),
+    ("0010_fetch_languages", include_str!("../../migrations/0010_fetch_languages.sql")),
 ];
 
 /// Thread-safe handle to Syndicate's local SQLite database.
@@ -200,7 +201,7 @@ impl Database {
         let mut stmt = conn.prepare(
             "SELECT id, name, slug, description, topic_keywords, target_language, tone_style,
                     default_hashtags, max_hashtags, source_attribution_label,
-                    first_comment_sources, is_active, target_country
+                    first_comment_sources, is_active, target_country, fetch_languages
              FROM niches
              ORDER BY name ASC",
         )?;
@@ -222,6 +223,8 @@ impl Database {
                 first_comment_sources: row.get::<_, i64>(10)? == 1,
                 is_active: row.get::<_, i64>(11)? == 1,
                 target_country: row.get(12)?,
+                fetch_languages: serde_json::from_str(&row.get::<_, String>(13)?)
+                    .unwrap_or_default(),
             })
         })?;
 
@@ -236,21 +239,23 @@ impl Database {
         conn.execute(
             "INSERT INTO niches (id, name, slug, description, topic_keywords, target_language,
                 tone_style, default_hashtags, max_hashtags, source_attribution_label,
-                first_comment_sources, is_active, target_country, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, datetime('now'))
+                first_comment_sources, is_active, target_country, fetch_languages, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, datetime('now'))
              ON CONFLICT(id) DO UPDATE SET name=excluded.name, slug=excluded.slug,
                 description=excluded.description, topic_keywords=excluded.topic_keywords,
                 target_language=excluded.target_language, tone_style=excluded.tone_style,
                 default_hashtags=excluded.default_hashtags, max_hashtags=excluded.max_hashtags,
                 source_attribution_label=excluded.source_attribution_label,
                 first_comment_sources=excluded.first_comment_sources,
-                is_active=excluded.is_active, target_country=excluded.target_country, updated_at=datetime('now')",
+                is_active=excluded.is_active, target_country=excluded.target_country,
+                fetch_languages=excluded.fetch_languages, updated_at=datetime('now')",
             params![
                 niche.id, niche.name, niche.slug, niche.description,
                 serde_json::to_string(&niche.topic_keywords)?, niche.target_language, niche.tone_style,
                 serde_json::to_string(&niche.default_hashtags)?, niche.max_hashtags as i64,
                 niche.source_attribution_label, niche.first_comment_sources as i64, niche.is_active as i64,
-                niche.target_country.trim().to_uppercase()
+                niche.target_country.trim().to_uppercase(),
+                serde_json::to_string(&niche.fetch_languages)?
             ],
         )?;
         Ok(())
