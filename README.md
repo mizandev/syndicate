@@ -42,8 +42,11 @@ French, Portuguese, German, Italian, Indonesian, Malay, Turkish and Russian. Urd
 can be posting languages; Google News has no edition to search them in.
 
 A niche can search in several languages at once and post in one. Cards use fonts bundled with
-the app (Noto), so Bengali, Devanagari, Arabic-script and Tamil headlines render correctly on
-any PC, and Arabic-script headlines run right to left.
+the app, so headlines render the same on any PC: **UN Bangla** for Bengali (including Bengali
+mixed with English) and Noto for Devanagari, Arabic-script, Tamil and Latin. Arabic-script
+headlines run right to left. Each niche can switch its card font to one installed on the PC
+or to any free Google Font, which the app downloads once. Bengali text inside the app also
+uses UN Bangla, changeable in Settings.
 
 <p align="center">
   <img src="docs/screenshots/cards.png" width="520" alt="Cards in Bengali, Hindi, Arabic and Tamil" />
@@ -115,3 +118,9 @@ Two environment variables help when developing:
   `ai` or `facebook`.
 
 Built with [GPUI Kit](https://gpui-kit.com/) (`gpui-kit = "0.12.0"`).
+
+## License
+
+Syndicate is free software under the [GNU General Public License v3.0](LICENSE)
+(`GPL-3.0-only`). Bundled fonts keep their own licence, the SIL Open Font License 1.1:
+UN Bangla (UNDP Bangladesh) and Noto (Google). See `assets/fonts/`.

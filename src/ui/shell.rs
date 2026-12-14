@@ -46,6 +46,12 @@ pub struct SyndicateShell {
 impl SyndicateShell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let core = SyndicateCore::initialize().expect("failed to initialize Syndicate local core");
+        let bengali_font = core
+            .db
+            .get_setting(crate::fonts::UI_BENGALI_FONT_SETTING)
+            .ok()
+            .flatten();
+        crate::ui::fonts::init(&core.data_dir, bengali_font.as_deref(), cx);
         let snapshot = core.snapshot();
         let selected_draft_id = snapshot.drafts.first().map(|d| d.id);
 
@@ -88,7 +94,9 @@ impl SyndicateShell {
         };
         let settings_panel = {
             let db = core.db.clone();
-            cx.new(|cx| crate::ui::settings::SettingsPanel::new(db, window, cx))
+            let data_dir = core.data_dir.clone();
+            let runtime = core.runtime.handle().clone();
+            cx.new(|cx| crate::ui::settings::SettingsPanel::new(db, data_dir, runtime, window, cx))
         };
         let draft_editor = {
             let db = core.db.clone();
@@ -611,7 +619,7 @@ impl Render for SyndicateShell {
                                     v_flex()
                                         .flex_1()
                                         .overflow_hidden()
-                                        .child(div().font_bold().child("Syndicate"))
+                                        .child(crate::ui::fonts::display_text("Syndicate").text_lg().line_height(px(22.)))
                                         .child(
                                             div()
                                                 .text_xs()
@@ -659,7 +667,7 @@ impl Render for SyndicateShell {
                                     )
                                     .child(
                                         v_flex()
-                                            .child(div().text_lg().font_bold().child(self.route.title()))
+                                            .child(crate::ui::fonts::display_text(self.route.title()).text_2xl().line_height(px(30.)))
                                             .child(
                                                 div()
                                                     .text_xs()

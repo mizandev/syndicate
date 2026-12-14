@@ -4,6 +4,22 @@ All notable changes to Syndicate. Dates are when the work landed locally.
 
 ## Unreleased
 
+### 2026-12-14: Licence and fonts
+
+**Changed**
+
+- Licence is now GPL v3 (`GPL-3.0-only`), with the full text in `LICENSE`.
+- UN Bangla replaces Noto Sans Bengali as the default Bengali font, on cards and in the
+  app. Bengali mixed with English uses UN Bangla for the whole headline.
+- New UI type: Anton for page titles, section titles and big numbers, Archivo for
+  everything else.
+
+**Added**
+
+- Card font per niche in Brand Studio: the bundled default, a font installed on the PC,
+  or any Google Font (downloaded once, free, no key).
+- Bengali font for the app in Settings, applied right away.
+
 ### 2026-12-14: UI, languages, assets and docs
 
 **Added**

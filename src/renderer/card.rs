@@ -20,6 +20,8 @@ pub struct CardRenderRequest<'a> {
     pub source_label: &'a str,
     pub background_path: Option<&'a Path>,
     pub branding: &'a NicheBranding,
+    /// A font chosen for the niche (installed or Google Font), used ahead of bundled fonts.
+    pub custom_font: Option<crate::fonts::CustomFont>,
 }
 
 /// Maps aspect ratio tokens (`1:1`, `4:5`, `16:9`) to Facebook-friendly pixel dimensions.
@@ -80,7 +82,7 @@ pub fn build_brand_card_html(req: &CardRenderRequest<'_>) -> String {
         "{} {} {} {}",
         req.headline, req.branding.brand_text, req.date_label, req.source_label
     );
-    let (font_faces, font_family) = super::fonts::card_font_css(&all_text);
+    let (font_faces, font_family) = super::fonts::card_font_css(&all_text, req.custom_font.as_ref());
     let headline_dir = if super::fonts::is_rtl(req.headline) { "rtl" } else { "ltr" };
     let headline = html_escape(req.headline);
     let brand_text = html_escape(&req.branding.brand_text);

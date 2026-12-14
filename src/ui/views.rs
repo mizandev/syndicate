@@ -38,7 +38,7 @@ pub fn stat_card(
                 .text_color(cx.theme().muted_foreground)
                 .child(title),
         )
-        .child(div().text_2xl().font_bold().child(value))
+        .child(crate::ui::fonts::display_text(&value).text_3xl())
         .child(
             div()
                 .text_xs()
@@ -64,7 +64,7 @@ pub fn section_panel(title: &'static str, cx: &App) -> Div {
         .border_1()
         .border_color(cx.theme().border)
         .bg(cx.theme().group_box)
-        .child(div().text_sm().font_bold().child(title))
+        .child(crate::ui::fonts::display_text(title).text_base())
 }
 
 /// Overview quick actions; each carries what to do when clicked.
@@ -467,16 +467,16 @@ pub fn render_niches_and_feeds(
                                 .border_1()
                                 .border_color(cx.theme().primary)
                                 .bg(cx.theme().background)
-                                .child(div().font_bold().text_lg().child(article.title.clone()))
+                                .child(crate::ui::fonts::content_text(article.title.clone(), cx).font_bold().text_lg())
                                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
                                     "{} • {} • {}",
                                     article.source_name,
                                     article.status,
                                     article.published_at.as_deref().unwrap_or("date unavailable")
                                 )))
-                                .child(div().text_sm().child(article.full_content.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+                                .child(crate::ui::fonts::content_text(article.full_content.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
                                     article.content_preview.clone().unwrap_or_else(|| "No article text was extracted. Open the source to read the original.".to_string())
-                                })))
+                                }), cx).text_sm())
                                 .child(Button::new(("open-selected-article-source", article.id as usize))
                                     .small()
                                     .label("Open Original Source")
@@ -494,11 +494,11 @@ pub fn render_niches_and_feeds(
                     v_flex().gap_1().p_3().rounded(cx.theme().radius)
                         .border_1().border_color(if selected { cx.theme().primary } else { cx.theme().border })
                         .bg(if selected { cx.theme().background } else { cx.theme().group_box })
-                        .child(div().font_semibold().child(title.to_string()))
+                        .child(crate::ui::fonts::content_text(title.to_string(), cx).font_semibold())
                         .child(div().text_xs().text_color(cx.theme().muted_foreground)
                             .child(format!("{} • {} • {}", article.source_name, article.status, article.published_at.as_deref().unwrap_or("date unavailable"))))
                         .when_some(article.content_preview.clone(), |this, preview| this.child(
-                            div().text_sm().text_color(cx.theme().muted_foreground).child(preview)
+                            crate::ui::fonts::content_text(preview, cx).text_sm().text_color(cx.theme().muted_foreground)
                         ))
                         .child(h_flex().gap_2()
                             .child(Button::new(("read-article", article_id as usize))
@@ -611,11 +611,10 @@ pub fn render_review_gate(
                         .hover(|s| s.bg(cx.theme().background))
                         .on_click(move |_, window, cx| select_cb(draft_id, window, cx))
                         .child(
-                            div()
+                            crate::ui::fonts::content_text(draft.headline.clone(), cx)
                                 .text_sm()
                                 .font_semibold()
-                                .line_clamp(2)
-                                .child(draft.headline.clone()),
+                                .line_clamp(2),
                         )
                         .child(
                             div()

@@ -3,7 +3,7 @@ name = "syndicate"
 version = "0.1.0"
 edition = "2024"
 description = "Zero-cost native desktop workstation for curating niche interests and publishing to Facebook Pages"
-license = "Apache-2.0"
+license = "GPL-3.0-only"
 
 [dependencies]
 # Native GPU-accelerated desktop UI framework

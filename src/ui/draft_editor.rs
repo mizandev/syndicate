@@ -334,7 +334,12 @@ impl Render for DraftEditor {
                 },
             );
 
+        let content_font = crate::ui::fonts::font_for(
+            &format!("{}{}", self.headline.read(cx).value(), self.body.read(cx).value()),
+            cx,
+        );
         let editor = v_flex()
+            .when_some(content_font, |this, font| this.font_family(font))
             .flex_1()
             .min_w(px(320.))
             .gap_2()

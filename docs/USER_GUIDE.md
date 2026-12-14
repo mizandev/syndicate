@@ -124,6 +124,10 @@ Open **Brand Studio** and pick a niche.
   Link preview, or Text only.
 - **Card Layout:** size (square, portrait or wide), the brand name shown on the card, an
   optional logo file and the headline size.
+- **Card Font:** by default Bengali uses UN Bangla (for the whole headline, even when it
+  mixes in English words) and other languages use the bundled Noto fonts. To change it, type
+  a font name and click **Use Installed Font** for one on this PC, or **Get from Google
+  Fonts** to download any font from fonts.google.com for free. **Use Default** goes back.
 - **Colours:** headline, brand name, the two bars under the photo and the divider line. Use
   hex values such as `#facc15`.
 
@@ -190,7 +194,7 @@ instead of `vault.key`, or `SYNDICATE_DATA_DIR` to keep data in another folder.
 | Write Drafts does nothing | Add an AI key, or wait: all keys may be resting after a rate limit. The AI Providers screen shows each key's state. |
 | Drafts are in the wrong language | Check **Post in** on the niche. |
 | "No local Microsoft Edge or Google Chrome" | Install Edge or Chrome, or set **Browser for cards** in Settings to the browser's `.exe`. |
-| Card text shows boxes | Syndicate bundles fonts for Latin, Bengali, Devanagari, Arabic and Tamil scripts. Other scripts (for example Chinese) fall back to Windows fonts. |
+| Card text shows boxes | Syndicate bundles fonts for Latin, Bengali, Devanagari, Arabic and Tamil scripts. For other scripts (for example Chinese), pick a Google Font that covers them, such as Noto Sans SC, in Brand Studio > Card Font. |
 | Publishing fails with error 190 | The Page token is invalid or expired. Get a new one (section 4) and connect again. |
 | Publishing fails with error 200 or 10 | The token is missing a permission. Generate it again with all four permissions in section 4. |
 | Nothing posts automatically | Automation must be on, Syndicate must be running, the time must be inside **Posting hours**, the daily cap not reached, and drafts must be **Approved**. The Overview shows the last automatic run. |

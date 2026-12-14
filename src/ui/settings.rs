@@ -217,12 +217,20 @@ pub struct SettingsPanel {
     inputs: HashMap<&'static str, Entity<InputState>>,
     toggles: HashMap<&'static str, bool>,
     note: Option<SharedString>,
+    bengali_font: Entity<crate::ui::fonts::FontPicker>,
+    _font_sub: Subscription,
 }
 
 impl EventEmitter<SettingsSaved> for SettingsPanel {}
 
 impl SettingsPanel {
-    pub fn new(db: Arc<Database>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        db: Arc<Database>,
+        data_dir: std::path::PathBuf,
+        runtime: tokio::runtime::Handle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut inputs = HashMap::new();
         for spec in GROUPS.iter().flat_map(|(_, specs)| specs.iter()) {
             if !matches!(spec.kind, Kind::Bool) {
@@ -233,17 +241,41 @@ impl SettingsPanel {
                 );
             }
         }
+        let bengali_font = cx.new(|cx| {
+            crate::ui::fonts::FontPicker::new(data_dir, runtime, "UN Bangla (built in)", window, cx)
+        });
+        // The app font applies as soon as it is picked; no Save needed.
+        let font_sub = cx.subscribe(
+            &bengali_font,
+            |this: &mut Self, _, picked: &crate::ui::fonts::FontPicked, cx| {
+                let key = crate::fonts::UI_BENGALI_FONT_SETTING;
+                match this.db.set_setting(key, &picked.0, "string") {
+                    Ok(()) => crate::ui::fonts::set_bengali_font(Some(&picked.0), cx),
+                    Err(error) => this.note = Some(format!("Could not save the font: {error}").into()),
+                }
+                cx.refresh_windows();
+            },
+        );
         let mut this = Self {
             db,
             inputs,
             toggles: HashMap::new(),
             note: None,
+            bengali_font,
+            _font_sub: font_sub,
         };
         this.reload(window, cx);
         this
     }
 
     pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let spec = self
+            .db
+            .get_setting(crate::fonts::UI_BENGALI_FONT_SETTING)
+            .ok()
+            .flatten();
+        self.bengali_font
+            .update(cx, |picker, cx| picker.set_current(spec.as_deref(), cx));
         for spec in GROUPS.iter().flat_map(|(_, specs)| specs.iter()) {
             let value = self
                 .db
@@ -349,6 +381,16 @@ impl Render for SettingsPanel {
         v_flex()
             .gap_3()
             .children(groups)
+            .child(
+                crate::ui::views::section_panel("Bengali Font in the App", cx)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Used for Bengali headlines, articles and drafts on these screens. Changes apply right away. Card fonts are set per niche in Brand Studio."),
+                    )
+                    .child(self.bengali_font.clone()),
+            )
             .when_some(self.note.clone(), |this, note| {
                 this.child(
                     div()

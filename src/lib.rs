@@ -5,6 +5,7 @@ pub mod db;
 pub mod domain;
 pub mod extraction;
 pub mod fetcher;
+pub mod fonts;
 pub mod i18n;
 pub mod ingestion;
 pub mod media;

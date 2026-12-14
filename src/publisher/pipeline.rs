@@ -160,6 +160,7 @@ async fn deliver(
             source_label: &source_label,
             background_path: source_image.as_deref(),
             branding: &branding,
+            custom_font: crate::fonts::card_font(branding.font_path.as_deref(), data_dir),
         };
         match render_card_png(&request, &output, browser.as_deref()).await {
             Ok(path) => card_path = Some(path),
@@ -496,6 +497,7 @@ async fn render_preview(
             source_label,
             background_path: background.as_deref(),
             branding,
+            custom_font: crate::fonts::card_font(branding.font_path.as_deref(), data_dir),
         },
         &output,
         browser.as_deref(),
@@ -851,6 +853,7 @@ mod render_tests {
         // One headline per bundled script; samples are kept in %TEMP% for eyeballing.
         let headlines = [
             ("bn", "৫ হাজার শিক্ষক নিয়োগের বিজ্ঞপ্তি প্রকাশ"),
+            ("bnmix", "ঢাকায় Google ও Microsoft-এর নতুন অফিস, ২০২৭ সালে ৫০০ নিয়োগ"),
             ("hi", "सरकारी नौकरियों में 5,000 नई भर्तियों की घोषणा"),
             ("ar", "الإعلان عن 5000 وظيفة جديدة للمعلمين"),
             ("ta", "5,000 ஆசிரியர் பணியிடங்கள் அறிவிப்பு"),
@@ -863,6 +866,7 @@ mod render_tests {
                 source_label: "Sources: Prothom Alo",
                 background_path: None,
                 branding: &branding,
+                custom_font: None,
             };
             let out = dir.join(format!("card-{code}.png"));
             let path = render_card_png(&request, &out, None).await.unwrap();
@@ -890,6 +894,31 @@ mod render_tests {
         let second = render_brand_preview(&db, &dir, &branding).await.unwrap();
         assert!(second.exists());
         assert!(!first.exists() || first == second, "older preview is cleaned up");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Downloads a Google Font and renders a Bengali card with it. Needs the internet.
+    #[tokio::test]
+    #[ignore = "downloads from Google Fonts"]
+    async fn renders_card_with_downloaded_google_font() {
+        if crate::fetcher::find_local_chromium(None).is_none() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("syndicate-gfont-{}", uuid::Uuid::new_v4()));
+        let files = crate::fonts::download_google_font("Hind Siliguri", &dir).await.unwrap();
+        assert_eq!(files.len(), 2, "regular and bold");
+        let db = Database::open_in_memory().unwrap();
+        let branding = db.niche_branding("niche-tech-ai").unwrap();
+        let request = CardRenderRequest {
+            headline: "ঢাকায় Google ও Microsoft-এর নতুন অফিস, ২০২৭ সালে ৫০০ নিয়োগ",
+            date_label: "14 Dec 2026",
+            source_label: "Sources: Prothom Alo",
+            background_path: None,
+            branding: &branding,
+            custom_font: crate::fonts::card_font(Some("google:Hind Siliguri"), &dir),
+        };
+        let path = render_card_png(&request, &dir.join("card.png"), None).await.unwrap();
+        let _ = std::fs::copy(&path, std::env::temp_dir().join("syndicate-card-sample-gfont.png"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

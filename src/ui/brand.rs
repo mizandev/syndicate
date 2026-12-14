@@ -82,6 +82,10 @@ pub struct BrandStudio {
     logo_path: Entity<InputState>,
     font_px: Entity<InputState>,
     colors: Vec<Entity<InputState>>,
+    /// Card font spec ("" = bundled default, `system:..`, `google:..`).
+    card_font: String,
+    font_picker: Entity<crate::ui::fonts::FontPicker>,
+    _font_sub: Subscription,
     preview: Option<PathBuf>,
     rendering: bool,
     note: Option<SharedString>,
@@ -105,10 +109,33 @@ impl BrandStudio {
             .iter()
             .map(|_| input("#rrggbb", window, cx))
             .collect();
+        let font_picker = {
+            let (data_dir, runtime) = (data_dir.clone(), runtime.clone());
+            cx.new(|cx| {
+                crate::ui::fonts::FontPicker::new(
+                    data_dir,
+                    runtime,
+                    "Bundled (UN Bangla for Bengali, Noto for other languages)",
+                    window,
+                    cx,
+                )
+            })
+        };
+        let font_sub = cx.subscribe(
+            &font_picker,
+            |this, _, picked: &crate::ui::fonts::FontPicked, cx| {
+                this.card_font = picked.0.clone();
+                this.note = Some("Card font changed. Click Render Preview to see it, then Save.".into());
+                cx.notify();
+            },
+        );
         let mut this = Self {
             db,
             data_dir,
             runtime,
+            card_font: String::new(),
+            font_picker,
+            _font_sub: font_sub,
             niches: Vec::new(),
             niche_id: None,
             post_mode: PostMode::BrandedCard,
@@ -148,6 +175,9 @@ impl BrandStudio {
         set(&self.brand_text, branding.brand_text.clone(), window, cx);
         set(&self.logo_path, branding.logo_path.clone().unwrap_or_default(), window, cx);
         set(&self.font_px, branding.title_font_base_px.to_string(), window, cx);
+        self.card_font = branding.font_path.clone().unwrap_or_default();
+        let spec = self.card_font.clone();
+        self.font_picker.update(cx, |picker, cx| picker.set_current(Some(&spec), cx));
         for (input, (_, get, _)) in self.colors.clone().iter().zip(COLOR_FIELDS) {
             set(input, get(&branding).to_string(), window, cx);
         }
@@ -168,6 +198,7 @@ impl BrandStudio {
             return Err(format!("Logo file not found: {logo}"));
         }
         branding.logo_path = (!logo.is_empty()).then_some(logo);
+        branding.font_path = (!self.card_font.is_empty()).then(|| self.card_font.clone());
         branding.title_font_base_px = self
             .font_px
             .read(cx)
@@ -390,6 +421,16 @@ impl Render for BrandStudio {
                     )
                     .child(field_label("Headline size (px)", cx))
                     .child(div().w(px(120.)).child(Input::new(&self.font_px))),
+            )
+            .child(
+                panel("Card Font", cx)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Bengali text, including Bengali mixed with English, uses UN Bangla unless you pick another font. Type a font installed on this PC, or any Google Fonts name to download it for free."),
+                    )
+                    .child(self.font_picker.clone()),
             )
             .child(panel("Colours", cx).child(color_rows))
             .child(

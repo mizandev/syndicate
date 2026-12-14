@@ -1,12 +1,13 @@
-//! Noto fonts bundled into the binary so social cards look identical on every PC,
-//! whatever fonts Windows has installed. Licensed under the SIL Open Font License 1.1
-//! (see `assets/fonts/OFL.txt`).
+//! Fonts bundled into the binary so social cards look identical on every PC, whatever
+//! fonts Windows has installed: UN Bangla for Bengali (UNDP Bangladesh) and Noto for the
+//! other scripts. Both are licensed under the SIL Open Font License 1.1.
 //!
 //! Only the scripts a card actually uses are embedded in its HTML, which keeps the
 //! page the headless browser loads small.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 
+use crate::fonts::CustomFont;
 use crate::i18n::{Script, scripts_in};
 
 struct FontPair {
@@ -29,9 +30,9 @@ fn fonts_for(script: Script) -> FontPair {
             bold: font!("NotoSans-Bold.ttf"),
         },
         Script::Bengali => FontPair {
-            family: "Syndicate Bengali",
-            regular: font!("NotoSansBengali-Regular.ttf"),
-            bold: font!("NotoSansBengali-Bold.ttf"),
+            family: crate::fonts::DEFAULT_BENGALI_FONT,
+            regular: font!("UNBangla-Regular.ttf"),
+            bold: font!("UNBangla-Bold.ttf"),
         },
         Script::Devanagari => FontPair {
             family: "Syndicate Devanagari",
@@ -51,23 +52,51 @@ fn fonts_for(script: Script) -> FontPair {
     }
 }
 
-/// `@font-face` rules plus the `font-family` stack for a card containing `text`.
-/// Latin is always included (dates, brand names and outlet names are often Latin).
-pub fn card_font_css(text: &str) -> (String, String) {
-    let mut scripts = vec![Script::Latin];
-    scripts.extend(scripts_in(text));
+/// Text containing Bengali uses UN Bangla for every character (it has Latin glyphs), so
+/// mixed Bengali and English stays in one typeface.
+fn script_order(text: &str) -> Vec<Script> {
+    let found = scripts_in(text);
+    let mut scripts = Vec::new();
+    if found.contains(&Script::Bengali) {
+        scripts.push(Script::Bengali);
+    }
+    scripts.push(Script::Latin);
+    scripts.extend(found.into_iter().filter(|s| *s != Script::Bengali));
+    scripts
+}
 
+fn data_uri_face(family: &str, weight: u16, bytes: &[u8]) -> String {
+    format!(
+        "@font-face {{ font-family: '{family}'; font-weight: {weight}; \
+         src: url(data:font/ttf;base64,{}) format('truetype'); }}\n",
+        BASE64.encode(bytes)
+    )
+}
+
+fn css_name(family: &str) -> String {
+    family.replace(['\'', '\\', '<', '>', ';'], "")
+}
+
+/// `@font-face` rules plus the `font-family` stack for a card containing `text`.
+/// A chosen font comes first; bundled fonts follow for any characters it lacks.
+/// Latin is always included (dates, brand names and outlet names are often Latin).
+pub fn card_font_css(text: &str, custom: Option<&CustomFont>) -> (String, String) {
     let mut faces = String::new();
     let mut families = Vec::new();
+    if let Some(font) = custom {
+        let family = css_name(&font.family);
+        for (weight, path) in &font.files {
+            if let Ok(bytes) = std::fs::read(path) {
+                faces.push_str(&data_uri_face(&family, *weight, &bytes));
+            }
+        }
+        families.push(format!("'{family}'"));
+    }
+    let scripts = script_order(text);
     for script in scripts {
         let pair = fonts_for(script);
         for (weight, bytes) in [(400, pair.regular), (700, pair.bold)] {
-            faces.push_str(&format!(
-                "@font-face {{ font-family: '{}'; font-weight: {weight}; \
-                 src: url(data:font/ttf;base64,{}) format('truetype'); }}\n",
-                pair.family,
-                BASE64.encode(bytes)
-            ));
+            faces.push_str(&data_uri_face(pair.family, weight, bytes));
         }
         families.push(format!("'{}'", pair.family));
     }
@@ -96,13 +125,19 @@ mod tests {
 
     #[test]
     fn embeds_only_needed_scripts() {
-        let (faces, family) = card_font_css("Plain headline");
+        let (faces, family) = card_font_css("Plain headline", None);
         assert!(family.starts_with("'Syndicate Latin'"));
-        assert!(!faces.contains("Syndicate Bengali"));
+        assert!(!faces.contains("UN Bangla"));
 
-        let (faces, family) = card_font_css("ঢাকায় নতুন নিয়োগ");
-        assert!(faces.contains("Syndicate Bengali"));
-        assert!(family.contains("'Syndicate Bengali'"));
+        // Bengali, even mixed with English, puts UN Bangla first.
+        let (faces, family) = card_font_css("ঢাকায় Google নিয়োগ", None);
+        assert!(faces.contains("UN Bangla"));
+        assert!(family.starts_with("'UN Bangla', 'Syndicate Latin'"));
+
+        // A chosen font goes ahead of the bundled ones.
+        let custom = CustomFont { family: "Hind Siliguri".into(), files: Vec::new() };
+        let (_, family) = card_font_css("ঢাকা", Some(&custom));
+        assert!(family.starts_with("'Hind Siliguri', 'UN Bangla'"));
     }
 
     #[test]

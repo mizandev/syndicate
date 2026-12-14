@@ -39,13 +39,22 @@ Automation itself is switched with **Turn On / Turn Off** (`scheduler.enabled`).
 | Browser for cards | `browser.headless_path` | empty | Existing `.exe` | Leave empty to find Edge or Chrome automatically. |
 | Local Ollama URL | `ai.ollama_base_url` | `http://localhost:11434/v1` | `http(s)://` | Only used if you run Ollama yourself. Free cloud services are always tried first. |
 
+## Bengali Font in the App
+
+| Setting | Key | Default | What it does |
+| --- | --- | --- | --- |
+| Bengali font | `ui.bengali_font` | empty (UN Bangla) | Font for Bengali text on the app's screens. `system:Name` for an installed font, `google:Name` for a downloaded Google Font. Applies as soon as it is picked. |
+
 ## Per-niche settings
 
 These are set per niche rather than globally:
 
 - **Niches & Feeds:** country, posting language, search languages, tone, keywords,
   hashtags, source line label, sources in first comment, active.
-- **Brand Studio:** post type, card size, brand name, logo, headline size, colours.
+- **Brand Studio:** post type, card size, brand name, logo, headline size, card font,
+  colours. The card font is stored in `niche_branding.font_path` as empty (bundled
+  default), `system:Name` or `google:Name`; Google Fonts are saved under
+  `<data folder>\fonts\google\`.
 
 ## Environment variables
 
