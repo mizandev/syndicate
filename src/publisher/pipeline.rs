@@ -14,7 +14,8 @@ use crate::db::Database;
 use crate::domain::{DraftStatus, FacebookPage, NicheDraft, PostMode, SourceRef};
 use crate::media::{is_editorial_dimensions, parse_image_dimensions};
 use crate::publisher::facebook::{
-    compose_post_text, post_first_comment, post_text_only, post_with_image, post_with_link,
+    compose_post_text, edit_message, error_means_removed, post_first_comment, post_text_only,
+    post_with_image, post_with_link,
 };
 use crate::renderer::{CardRenderRequest, render_card_png};
 
@@ -234,6 +235,13 @@ async fn deliver(
     }
 
     let card_str = card_path.as_ref().map(|p| p.to_string_lossy().to_string());
+    // Inline captions name only the primary outlet; a source comment names them all.
+    // A failed comment is not retried by live sync, so count it as complete.
+    let sources_sent = if niche.first_comment_sources {
+        1 + draft.other_sources.len()
+    } else {
+        1
+    };
     db.record_publish_success(
         draft.id,
         &page.id,
@@ -242,6 +250,7 @@ async fn deliver(
         caption,
         first_comment_id.as_deref(),
         card_str.as_deref(),
+        sources_sent,
     )
     .map_err(|e| (mode, e))?;
 
@@ -252,6 +261,130 @@ async fn deliver(
         first_comment_id,
         warnings,
     })
+}
+
+/// Marker that separates later-added outlets from the original caption.
+const ALSO_REPORTED_MARKER: &str = "\n\nAlso reported by:\n";
+
+/// Result of one live-post source sync pass.
+#[derive(Debug, Clone, Default)]
+pub struct LiveSyncReport {
+    pub checked: usize,
+    pub updated: usize,
+    pub removed: usize,
+    pub failed: usize,
+}
+
+/// Echosphere's `update_live_post_on_duplicate`: when another outlet reports a story
+/// that is already live on Facebook, add it to the post. Edits the source comment when
+/// there is one, otherwise appends an "Also reported by" block to the caption.
+pub async fn sync_live_posts(db: &Database, master_key: &str) -> Result<LiveSyncReport> {
+    let mut report = LiveSyncReport::default();
+    let enabled = db
+        .get_setting("facebook.update_live_post_on_duplicate")?
+        .map(|v| v.trim() != "false")
+        .unwrap_or(true);
+    if !enabled {
+        return Ok(report);
+    }
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .build()?;
+    let niches = db.list_niches()?;
+
+    for item in db.live_posts_needing_source_sync()? {
+        report.checked += 1;
+        let Some(draft) = db.get_draft(item.draft_id)? else {
+            continue;
+        };
+        let Some(niche) = niches.iter().find(|n| n.id == draft.niche_id) else {
+            continue;
+        };
+        let Some((page, envelope)) = db.facebook_page_with_token(&item.page_row_id)? else {
+            continue;
+        };
+        let Ok(token) = crate::crypto::decrypt_envelope(&envelope, master_key) else {
+            report.failed += 1;
+            continue;
+        };
+        let primary = SourceRef {
+            name: draft.source_name.clone(),
+            url: draft.source_url.clone(),
+        };
+        let previously = item
+            .sources_sent
+            .saturating_sub(1)
+            .min(draft.other_sources.len());
+
+        let (node_id, previous_text, new_text, edited_caption) = match &item.first_comment_id {
+            Some(comment_id) => {
+                let label = &niche.source_attribution_label;
+                let before = sources_comment(label, &primary, &draft.other_sources[..previously])
+                    .unwrap_or_default();
+                let Some(after) = sources_comment(label, &primary, &draft.other_sources) else {
+                    continue;
+                };
+                (comment_id.clone(), before, after, false)
+            }
+            None => {
+                let base = item
+                    .caption_sent
+                    .split(ALSO_REPORTED_MARKER)
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
+                let lines: Vec<String> = draft
+                    .other_sources
+                    .iter()
+                    .map(|s| format!("{} — {}", display_outlet(&s.name), s.url))
+                    .collect();
+                let after = format!("{base}{ALSO_REPORTED_MARKER}{}", lines.join("\n"));
+                (
+                    item.fb_post_id.clone(),
+                    item.caption_sent.clone(),
+                    after,
+                    true,
+                )
+            }
+        };
+
+        match edit_message(
+            &client,
+            &page.graph_api_version,
+            &node_id,
+            &token,
+            &new_text,
+        )
+        .await
+        {
+            Ok(()) => {
+                db.record_source_sync(
+                    item.delivery_log_id,
+                    item.sources_now,
+                    &previous_text,
+                    &new_text,
+                    edited_caption,
+                )?;
+                report.updated += 1;
+            }
+            Err(error) => {
+                let message = format!("{error:#}");
+                if error_means_removed(&message) {
+                    db.mark_live_post_gone(
+                        item.delivery_log_id,
+                        item.draft_id,
+                        "The Facebook post was removed, so new sources can't be added to it.",
+                    )?;
+                    report.removed += 1;
+                } else {
+                    // Permission or transient problems: try again after the next ingestion.
+                    tracing::warn!(error = message, "live source sync failed");
+                    report.failed += 1;
+                }
+            }
+        }
+    }
+    Ok(report)
 }
 
 /// Picks the Page for a draft: its own assignment, else the niche's Page, else the only
@@ -462,6 +595,102 @@ mod tests {
         // Publishing again is refused: the draft is no longer approved.
         assert!(publish_draft(&db, &dir, "mk", draft_id).await.is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn new_duplicate_sources_are_added_to_the_live_comment() {
+        let db = Database::open_in_memory().unwrap();
+        let (base, requests) = fake_json_server(200, r#"{"id":"111_222","success":true}"#).await;
+        let draft_id = seed_approved_draft(&db);
+        let envelope = crate::crypto::encrypt_envelope("PAGE_TOKEN", "mk").unwrap();
+        db.save_facebook_page("111", "Jobs Page", &envelope, None, &base)
+            .unwrap();
+        db.conn_for_tests()
+            .execute("UPDATE niche_drafts SET post_mode='text_only'", [])
+            .unwrap();
+        let dir = std::env::temp_dir();
+        publish_draft(&db, &dir, "mk", draft_id).await.unwrap();
+        assert_eq!(sync_live_posts(&db, "mk").await.unwrap().checked, 0);
+
+        // Another outlet reports the same story after it went live.
+        let parent = db.get_draft(draft_id).unwrap().unwrap().canonical_item_id;
+        db.save_canonical_item(
+            "https://other.example/x",
+            "h-other",
+            "The Daily Star",
+            "T",
+            "T",
+            Some("B"),
+            None,
+            None,
+            None,
+            "enriched",
+        )
+        .unwrap();
+        db.attach_duplicate("h-other", parent, 90.0).unwrap();
+        requests.lock().unwrap().clear();
+
+        let report = sync_live_posts(&db, "mk").await.unwrap();
+        assert_eq!((report.checked, report.updated), (1, 1), "{report:?}");
+        let seen = requests.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].starts_with("POST /111_222 "), "{}", seen[0]);
+        assert!(seen[0].contains("The+Daily+Star"), "{}", seen[0]);
+        // Already in sync: nothing more to do.
+        assert_eq!(sync_live_posts(&db, "mk").await.unwrap().checked, 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn removed_posts_stop_live_sync() {
+        let db = Database::open_in_memory().unwrap();
+        let draft_id = seed_approved_draft(&db);
+        let (ok_base, _) = fake_json_server(200, r#"{"id":"111_222"}"#).await;
+        let envelope = crate::crypto::encrypt_envelope("PAGE_TOKEN", "mk").unwrap();
+        db.save_facebook_page("111", "Jobs Page", &envelope, None, &ok_base)
+            .unwrap();
+        db.conn_for_tests()
+            .execute("UPDATE niche_drafts SET post_mode='text_only'", [])
+            .unwrap();
+        publish_draft(&db, &std::env::temp_dir(), "mk", draft_id)
+            .await
+            .unwrap();
+        let parent = db.get_draft(draft_id).unwrap().unwrap().canonical_item_id;
+        db.save_canonical_item(
+            "https://other.example/x",
+            "h-other",
+            "Other",
+            "T",
+            "T",
+            Some("B"),
+            None,
+            None,
+            None,
+            "enriched",
+        )
+        .unwrap();
+        db.attach_duplicate("h-other", parent, 90.0).unwrap();
+
+        let (gone_base, _) = fake_json_server(
+            400,
+            r#"{"error":{"message":"Object with ID '111_222' does not exist","code":100}}"#,
+        )
+        .await;
+        db.conn_for_tests()
+            .execute(
+                "UPDATE facebook_pages SET graph_api_version=?1",
+                [&gone_base],
+            )
+            .unwrap();
+        let report = sync_live_posts(&db, "mk").await.unwrap();
+        assert_eq!(report.removed, 1, "{report:?}");
+        assert!(db.live_posts_needing_source_sync().unwrap().is_empty());
+        assert!(
+            db.get_draft(draft_id)
+                .unwrap()
+                .unwrap()
+                .last_error
+                .is_some()
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

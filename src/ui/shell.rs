@@ -109,20 +109,32 @@ impl SyndicateShell {
         self.ingestion_running = true;
         self.status_note = Some("Ingestion started. Fetching active feeds...".into());
         let db = self.core.db.clone();
+        let master_key = self.core.master_key.clone();
         let runtime = self.core.runtime.handle().clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = runtime.spawn(async move {
-                crate::ingestion::run_ingestion_once(&db, None).await
+                let report = crate::ingestion::run_ingestion_once(&db, None).await?;
+                // New outlets for already-published stories get added to the live posts.
+                let live = crate::publisher::sync_live_posts(&db, &master_key)
+                    .await
+                    .unwrap_or_default();
+                anyhow::Ok((report, live))
             }).await;
             let _ = this.update(cx, |this, cx| {
                 this.ingestion_running = false;
                 let note = match result {
-                    Ok(Ok(report)) => format!(
-                        "Ingestion complete: {} feeds, {} items, {} saved ({} merged into existing stories), {} duplicates, {} fetch failures, {} feed errors.",
-                        report.feeds_checked, report.items_seen, report.articles_saved, report.stories_merged,
-                        report.duplicates_skipped, report.article_fetch_failures, report.feed_errors
-                    ),
+                    Ok(Ok((report, live))) => {
+                        let mut note = format!(
+                            "Ingestion complete: {} feeds, {} items, {} saved ({} merged into existing stories), {} duplicates, {} fetch failures, {} feed errors.",
+                            report.feeds_checked, report.items_seen, report.articles_saved, report.stories_merged,
+                            report.duplicates_skipped, report.article_fetch_failures, report.feed_errors
+                        );
+                        if live.updated > 0 {
+                            note.push_str(&format!(" Added new sources to {} live Facebook posts.", live.updated));
+                        }
+                        note
+                    }
                     Ok(Err(error)) => format!("Ingestion failed: {error}"),
                     Err(error) => format!("Ingestion task failed: {error}"),
                 };

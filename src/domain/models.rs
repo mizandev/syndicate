@@ -340,3 +340,16 @@ pub struct SourceRef {
     pub name: String,
     pub url: String,
 }
+
+/// A published post whose story gained reporting outlets after it went live.
+#[derive(Debug, Clone)]
+pub struct LiveSourceSync {
+    pub delivery_log_id: i64,
+    pub draft_id: i64,
+    pub page_row_id: String,
+    pub fb_post_id: String,
+    pub first_comment_id: Option<String>,
+    pub caption_sent: String,
+    pub sources_sent: usize,
+    pub sources_now: usize,
+}

@@ -10,7 +10,7 @@ use crate::domain::{
     AiKeySummary, AiSecretRecord, ApiUsageRecord, CanonicalArticle, DraftCandidate, DraftStatus, FacebookPage,
     IngestionSource, LlmProvider, LlmTaskSettings, NewDraft, Niche, NicheBranding, NicheDraft,
     NicheSearchTerm,
-    OverviewMetrics, PostMode, SourceRef,
+    LiveSourceSync, OverviewMetrics, PostMode, SourceRef,
 };
 
 const INIT_SQL: &str = include_str!("../../migrations/0001_init.sql");
@@ -26,6 +26,7 @@ const VERSIONED_MIGRATIONS: &[(&str, &str)] = &[
     ("0005_cloud_first_provider_chain", CLOUD_FIRST_SQL),
     ("0006_fuzzy_dedupe", FUZZY_DEDUPE_SQL),
     ("0007_language_bridge", include_str!("../../migrations/0007_language_bridge.sql")),
+    ("0008_live_source_sync", include_str!("../../migrations/0008_live_source_sync.sql")),
 ];
 
 /// Thread-safe handle to Syndicate's local SQLite database.
@@ -1093,14 +1094,23 @@ impl Database {
         caption: &str,
         first_comment_id: Option<&str>,
         rendered_card_path: Option<&str>,
+        sources_sent: usize,
     ) -> Result<()> {
         let mut conn = self.conn.lock().expect("sqlite mutex poisoned");
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT INTO delivery_logs (draft_id, facebook_page_id, fb_post_id, post_mode,
-                 caption_sent, first_comment_id, delivery_status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'success')",
-            params![draft_id, page_row_id, fb_post_id, post_mode.as_str(), caption, first_comment_id],
+                 caption_sent, first_comment_id, delivery_status, sources_sent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'success', ?7)",
+            params![
+                draft_id,
+                page_row_id,
+                fb_post_id,
+                post_mode.as_str(),
+                caption,
+                first_comment_id,
+                sources_sent as i64
+            ],
         )?;
         tx.execute(
             "UPDATE niche_drafts SET status = 'published', facebook_page_id = ?2, last_error = NULL,
@@ -1148,6 +1158,79 @@ impl Database {
         )?;
         tx.commit()?;
         Ok(DraftStatus::from_str_lossy(&status))
+    }
+
+    /// Published posts whose story has gained reporting outlets since it was posted
+    /// (or last synced), most recent first. Only posts from the last 30 days.
+    pub fn live_posts_needing_source_sync(&self) -> Result<Vec<LiveSourceSync>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT l.id, l.draft_id, l.facebook_page_id, l.fb_post_id, l.first_comment_id,
+                    l.caption_sent, l.sources_sent,
+                    1 + (SELECT COUNT(*) FROM canonical_items k WHERE k.parent_id = d.canonical_item_id)
+             FROM delivery_logs l
+             JOIN niche_drafts d ON d.id = l.draft_id
+             WHERE l.delivery_status = 'success' AND l.fb_post_id IS NOT NULL
+               AND d.status = 'published'
+               AND l.delivered_at >= datetime('now', '-30 days')
+               AND 1 + (SELECT COUNT(*) FROM canonical_items k WHERE k.parent_id = d.canonical_item_id)
+                   > l.sources_sent
+             ORDER BY l.delivered_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(LiveSourceSync {
+                delivery_log_id: row.get(0)?,
+                draft_id: row.get(1)?,
+                page_row_id: row.get(2)?,
+                fb_post_id: row.get(3)?,
+                first_comment_id: row.get(4)?,
+                caption_sent: row.get(5)?,
+                sources_sent: row.get::<_, i64>(6)?.max(0) as usize,
+                sources_now: row.get::<_, i64>(7)?.max(0) as usize,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Records a successful live edit and the new source count.
+    pub fn record_source_sync(
+        &self,
+        delivery_log_id: i64,
+        sources_now: usize,
+        previous_text: &str,
+        new_text: &str,
+        edited_caption: bool,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO delivery_edits (delivery_log_id, previous_text, new_text, reason)
+             VALUES (?1, ?2, ?3, 'new duplicate source')",
+            params![delivery_log_id, previous_text, new_text],
+        )?;
+        tx.execute(
+            "UPDATE delivery_logs SET sources_sent = ?2,
+                 caption_sent = CASE WHEN ?4 THEN ?3 ELSE caption_sent END
+             WHERE id = ?1",
+            params![delivery_log_id, sources_now as i64, new_text, edited_caption],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Stops further live edits of a post Facebook no longer has, and notes why.
+    pub fn mark_live_post_gone(&self, delivery_log_id: i64, draft_id: i64, reason: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute(
+            "UPDATE delivery_logs SET sources_sent = 1000000, error_message = ?2 WHERE id = ?1",
+            params![delivery_log_id, reason],
+        )?;
+        conn.execute(
+            "UPDATE niche_drafts SET last_error = ?2, updated_at = datetime('now') WHERE id = ?1",
+            params![draft_id, reason],
+        )?;
+        Ok(())
     }
 
     /// Lists connected Facebook Pages (without exposing raw token envelopes).

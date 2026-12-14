@@ -5,4 +5,4 @@ pub use facebook::{
     PageIdentity, TokenDebugInfo, compose_post_text, fetch_page_identity, graph_root, post_first_comment, post_gallery, post_text_only,
     post_with_image, post_with_link, validate_page_token,
 };
-pub use pipeline::{PublishOutcome, publish_draft};
+pub use pipeline::{LiveSyncReport, PublishOutcome, publish_draft, sync_live_posts};

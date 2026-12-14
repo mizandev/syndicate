@@ -284,6 +284,42 @@ pub async fn post_first_comment(
     .await
 }
 
+/// Replaces the `message` of an existing post or comment (`POST /{node_id}`).
+pub async fn edit_message(
+    client: &Client,
+    graph_version: &str,
+    node_id: &str,
+    page_token: &str,
+    message: &str,
+) -> Result<()> {
+    let url = format!("{}/{node_id}", graph_root(graph_version));
+    post_form_with_retry(
+        client,
+        &url,
+        &[("message", message), ("access_token", page_token)],
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Substrings in a Graph error (code 100) that mean the object itself is gone
+/// (ported from Echosphere's `updator.py`).
+const REMOVED_HINTS: &[&str] = &[
+    "does not exist",
+    "unsupported post request",
+    "unsupported get request",
+    "invalid post id",
+    "has been removed",
+    "no longer available",
+    "cannot be found",
+];
+
+/// True when a Graph API error says the post or comment was deleted.
+pub fn error_means_removed(error: &str) -> bool {
+    let lower = error.to_lowercase();
+    lower.contains("code 100") && REMOVED_HINTS.iter().any(|h| lower.contains(h))
+}
+
 async fn upload_photo_bytes(
     client: &Client,
     url: &str,
