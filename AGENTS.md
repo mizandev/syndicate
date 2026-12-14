@@ -22,8 +22,17 @@ Core design architecture and migration mapping from `echosphere` live in [docs/A
 - Always register `.with_assets(gpui_kit::assets::Assets)` on `gpui_kit::application()` and call `gpui_kit::init(cx)` before opening windows.
 - On Windows, build using the **MSVC** Rust toolchain (`x86_64-pc-windows-msvc`) with Visual Studio 2022 C++ Build Tools (MSVC + Windows SDK) and `cmake` on `PATH`.
 
+## Development Setup
+- Copy `.env.example` to `.env` for development keys. Only debug builds read it (`src/dev_env.rs`); the keys are copied into the encrypted vault at start-up. Never commit `.env`, `vault.key` or a database.
+- Set `SYNDICATE_DATA_DIR` to a scratch folder to keep test data out of the real library (`%LOCALAPPDATA%\syndicate\Syndicate\data`). `SYNDICATE_START_ROUTE` opens one screen (overview, niches, review, brand, ai, facebook).
+- If the app is running, `cargo build` cannot replace `target\debug\syndicate.exe`; build to another folder with `CARGO_TARGET_DIR` instead of stopping it.
+- `cargo run --example article_audit -- --fetch` saves news pages to `tests/fixtures/articles/` (git-ignored: publishers own them) and scores the article reader; keep the average at 98 or more.
+- Format with `cargo fmt`; CI (`.github/workflows/ci.yml`) checks formatting, clippy and tests on Windows.
+- Do not work around bot checks or CAPTCHAs (e.g. Cloudflare challenges); report the site as unreachable.
+
 ## Verification Commands
 ```powershell
+cargo fmt --all --check
 cargo check
 cargo test
 cargo clippy --all-targets

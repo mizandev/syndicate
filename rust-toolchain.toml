@@ -1,0 +1,4 @@
+# Windows builds need the MSVC toolchain (see AGENTS.md).
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]

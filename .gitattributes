@@ -1,0 +1,21 @@
+# Text files are stored with LF in git; Windows checkouts still get CRLF where
+# core.autocrlf is on. Scripts that Windows tools read keep CRLF.
+* text=auto
+*.rs text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.sql text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.tsv text eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets
+*.ttf binary
+*.otf binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.webp binary

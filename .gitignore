@@ -16,6 +16,7 @@
 /media/
 .env
 .env.*
+!.env.example
 .dev.vars
 *.key
 *.pem
@@ -28,3 +29,7 @@ Thumbs.db
 # Saved news pages used by examples/article_audit.rs (publishers own them)
 /tests/fixtures/articles/raw/
 /tests/fixtures/articles/rendered/
+
+# Personal editor and assistant settings (the shared ones are committed)
+.claude/settings.local.json
+.vscode/*.local.json
