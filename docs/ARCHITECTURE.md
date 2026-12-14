@@ -119,3 +119,14 @@ syndicate/
 - **Phase 3 (AI Transformation)**: Ollama local provider + Groq/Gemini/CF rotation, structured JSON drafting, hashtag & hook generation.
 - **Phase 4 (Visual Branding & Facebook Delivery)**: Headless Edge/Chrome 3-grid PNG rendering, Facebook Graph API photo/gallery/link/text publishing, `/debug_token` health checks, and first-comment attribution.
 - **Phase 5 (Automation & Packaging)**: Background `tokio` scheduler, keyboard-driven Review Gate (`A`/`R`/`E`/`P`), release binary builds.
+
+### Status (December 2026)
+
+Phases 0–5 are wired end to end:
+
+- **Ingestion**: Google News search terms + RSS feeds, articles linked to the niche that found them, cross-outlet fuzzy dedupe (`src/ingestion/dedupe.rs`, Echosphere `dedupe.py`).
+- **AI drafting** (`src/ai/drafting.rs`): Groq → Gemini → Cloudflare Workers AI first, local Ollama last; Bengali sources go through Echosphere's English bridge (bn → en → bn); keys managed on the AI Providers screen and encrypted with the vault key (`src/crypto/vault.rs`).
+- **Publishing** (`src/publisher/pipeline.rs`): approve → 3-grid card via local Edge/Chrome → Page post → sources in first comment → `delivery_logs`; failures retry 3× then land in Failed. New outlets for a live story are added to the post (Echosphere `updator.py`).
+- **Automation** (`src/scheduler.rs`): opt-in loop for ingest → live sync → draft, and paced publishing of approved drafts inside a posting window.
+
+Deliberately not ported from Echosphere: Telegram review bot, entity/history research, competitor tracking, R2/S3 storage and proxy pools, reels/video, AI image generation.

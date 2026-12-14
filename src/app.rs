@@ -61,6 +61,8 @@ pub struct SyndicateCore {
     /// Master key wrapping every vault secret (never shown in the UI).
     pub master_key: Arc<String>,
     pub master_key_source: MasterKeySource,
+    /// Serializes ingestion/drafting between manual buttons and the scheduler.
+    pub pipeline_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SyndicateCore {
@@ -74,14 +76,26 @@ impl SyndicateCore {
             .worker_threads(2)
             .build()?;
 
-        Ok(Self {
+        let core = Self {
             db,
             data_dir,
             runtime,
             ai_pool: Arc::new(AccountPool::new()),
             master_key: Arc::new(master_key),
             master_key_source,
-        })
+            pipeline_lock: Arc::new(tokio::sync::Mutex::new(())),
+        };
+        crate::scheduler::spawn(
+            &core.runtime,
+            crate::scheduler::SchedulerDeps {
+                db: core.db.clone(),
+                data_dir: core.data_dir.clone(),
+                master_key: core.master_key.clone(),
+                ai_pool: core.ai_pool.clone(),
+                pipeline_lock: core.pipeline_lock.clone(),
+            },
+        );
+        Ok(core)
     }
 
     fn niches_search_terms(&self) -> Vec<NicheSearchTerm> {
@@ -116,6 +130,26 @@ impl SyndicateCore {
                     .unwrap_or_default(),
             ),
             master_key_source: self.master_key_source.describe(),
+            scheduler_enabled: self
+                .db
+                .get_setting("scheduler.enabled")
+                .ok()
+                .flatten()
+                .is_some_and(|v| v.trim() == "true"),
+            scheduler_summary: self
+                .db
+                .get_setting("scheduler.last_run_summary")
+                .ok()
+                .flatten()
+                .filter(|v| !v.trim().is_empty()),
+            posting_policy: crate::scheduler::posting_policy(&self.db),
+            poll_interval_minutes: self
+                .db
+                .get_setting("scheduler.poll_interval_minutes")
+                .ok()
+                .flatten()
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(30),
         }
     }
 }
@@ -133,6 +167,10 @@ pub struct AppSnapshot {
     /// Effective rewrite chain: free-tier cloud providers first, local Ollama last.
     pub rewrite_chain: Vec<(LlmProvider, String)>,
     pub master_key_source: String,
+    pub scheduler_enabled: bool,
+    pub scheduler_summary: Option<String>,
+    pub posting_policy: crate::scheduler::PostingPolicy,
+    pub poll_interval_minutes: i64,
 }
 
 fn resolve_data_dir() -> PathBuf {

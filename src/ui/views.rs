@@ -698,9 +698,13 @@ pub fn render_facebook_settings(
     on_connect: impl Fn(&mut Window, &mut App) + Clone + 'static,
     on_check: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
     on_remove: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
+    on_set_automation: impl Fn(bool, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> impl IntoElement {
     let connect = on_connect.clone();
+    let set_automation = on_set_automation.clone();
+    let enabled = snapshot.scheduler_enabled;
+    let policy = &snapshot.posting_policy;
     v_flex()
         .gap_4()
         .child(
@@ -768,6 +772,32 @@ pub fn render_facebook_settings(
                                 ),
                         )
                 })),
+        )
+        .child(
+            section_panel("Automation", cx)
+                .child(Label::new(format!(
+                    "When on: every {} minutes Syndicate fetches feeds, adds new outlets to live posts and drafts new articles. Approved drafts are posted one at a time between {:02}:00 and {:02}:00, at least {} minutes apart, up to {} a day. Nothing is posted without your approval.",
+                    snapshot.poll_interval_minutes,
+                    policy.window_start_hour,
+                    policy.window_end_hour,
+                    policy.min_gap_minutes,
+                    policy.max_posts_per_day
+                )))
+                .child(
+                    Button::new("toggle-automation")
+                        .when(!enabled, |b| b.primary())
+                        .label(if enabled { "Turn Automation Off" } else { "Turn Automation On" })
+                        .on_click(move |_, window, cx| set_automation(!enabled, window, cx)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(match &snapshot.scheduler_summary {
+                            Some(summary) => format!("Last automatic run: {summary}"),
+                            None => "No automatic run yet.".to_string(),
+                        }),
+                ),
         )
         .child(
             section_panel("Local Runtime Paths", cx)

@@ -10,6 +10,7 @@ pub mod media;
 pub mod parser;
 pub mod publisher;
 pub mod renderer;
+pub mod scheduler;
 pub mod ui;
 
 #[cfg(test)]

@@ -27,6 +27,7 @@ const VERSIONED_MIGRATIONS: &[(&str, &str)] = &[
     ("0006_fuzzy_dedupe", FUZZY_DEDUPE_SQL),
     ("0007_language_bridge", include_str!("../../migrations/0007_language_bridge.sql")),
     ("0008_live_source_sync", include_str!("../../migrations/0008_live_source_sync.sql")),
+    ("0009_scheduler", include_str!("../../migrations/0009_scheduler.sql")),
 ];
 
 /// Thread-safe handle to Syndicate's local SQLite database.
@@ -1231,6 +1232,40 @@ impl Database {
             params![draft_id, reason],
         )?;
         Ok(())
+    }
+
+    /// The approved draft that has waited longest, for paced automatic publishing.
+    pub fn oldest_approved_draft_id(&self) -> Result<Option<i64>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn
+            .query_row(
+                "SELECT id FROM niche_drafts WHERE status = 'approved'
+                 ORDER BY updated_at ASC, id ASC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .ok())
+    }
+
+    /// UTC time (`YYYY-MM-DD HH:MM:SS`) of the most recent successful Facebook post.
+    pub fn last_successful_delivery_at(&self) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.query_row(
+            "SELECT MAX(delivered_at) FROM delivery_logs WHERE delivery_status = 'success'",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Successful Facebook posts since a UTC `YYYY-MM-DD HH:MM:SS` time.
+    pub fn successful_deliveries_since(&self, utc: &str) -> Result<usize> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM delivery_logs WHERE delivery_status = 'success' AND delivered_at >= ?1",
+            params![utc],
+            |row| row.get(0),
+        )?;
+        Ok(n.max(0) as usize)
     }
 
     /// Lists connected Facebook Pages (without exposing raw token envelopes).

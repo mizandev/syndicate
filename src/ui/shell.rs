@@ -110,10 +110,12 @@ impl SyndicateShell {
         self.status_note = Some("Ingestion started. Fetching active feeds...".into());
         let db = self.core.db.clone();
         let master_key = self.core.master_key.clone();
+        let lock = self.core.pipeline_lock.clone();
         let runtime = self.core.runtime.handle().clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = runtime.spawn(async move {
+                let _running = lock.lock().await;
                 let report = crate::ingestion::run_ingestion_once(&db, None).await?;
                 // New outlets for already-published stories get added to the live posts.
                 let live = crate::publisher::sync_live_posts(&db, &master_key)
@@ -154,11 +156,13 @@ impl SyndicateShell {
         let db = self.core.db.clone();
         let pool = self.core.ai_pool.clone();
         let master_key = self.core.master_key.clone();
+        let lock = self.core.pipeline_lock.clone();
         let runtime = self.core.runtime.handle().clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = runtime
                 .spawn(async move {
+                    let _running = lock.lock().await;
                     crate::ai::run_drafting_once(&db, &pool, Some(master_key.as_str())).await
                 })
                 .await;
@@ -803,6 +807,7 @@ impl Render for SyndicateShell {
                                     let connect_entity = cx.entity().downgrade();
                                     let check_entity = cx.entity().downgrade();
                                     let remove_entity = cx.entity().downgrade();
+                                    let automation_entity = cx.entity().downgrade();
                                     views::render_facebook_settings(
                                         &self.snapshot,
                                         db_display,
@@ -824,6 +829,23 @@ impl Render for SyndicateShell {
                                                     let note = match this.core.db.delete_facebook_page(&id) {
                                                         Ok(_) => "Facebook Page disconnected and its token deleted.".to_string(),
                                                         Err(error) => format!("Could not remove Page: {error}"),
+                                                    };
+                                                    this.refresh_snapshot(cx);
+                                                    this.status_note = Some(note.into());
+                                                });
+                                            }
+                                        },
+                                        move |enable, _, cx| {
+                                            if let Some(view) = automation_entity.upgrade() {
+                                                view.update(cx, |this, cx| {
+                                                    let note = match this.core.db.set_setting(
+                                                        "scheduler.enabled",
+                                                        if enable { "true" } else { "false" },
+                                                        "boolean",
+                                                    ) {
+                                                        Ok(()) if enable => "Automation on: the first run starts within a minute.".to_string(),
+                                                        Ok(()) => "Automation off.".to_string(),
+                                                        Err(error) => format!("Could not change automation: {error}"),
                                                     };
                                                     this.refresh_snapshot(cx);
                                                     this.status_note = Some(note.into());
