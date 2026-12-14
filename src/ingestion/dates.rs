@@ -71,9 +71,9 @@ const LIKELY_OFFSETS_MIN: [i32; 9] = [360, 330, 300, 345, 180, 0, 60, 120, -300]
 /// - A local time without a zone is read in the first common zone that puts it within 30
 ///   minutes of the feed's date; with no feed date it is read as UTC+6 (Bangladesh).
 pub fn reconcile(feed: Option<&str>, publisher: Option<&str>, now: DateTime<Utc>) -> Reconciled {
-    let feed_utc = feed.and_then(parse).and_then(|p| match p {
-        Parsed::Zoned(d) => Some(d.with_timezone(&Utc)),
-        Parsed::Local(n) => Some(n.and_utc()),
+    let feed_utc = feed.and_then(parse).map(|p| match p {
+        Parsed::Zoned(d) => d.with_timezone(&Utc),
+        Parsed::Local(n) => n.and_utc(),
     });
     let plausible = |d: &DateTime<Utc>| *d <= now + TimeDelta::minutes(10) && d.timestamp() > 946_684_800;
     let publisher_utc = publisher.and_then(parse).and_then(|p| match p {

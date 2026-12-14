@@ -87,11 +87,11 @@ pub fn extract_article(html: &str, page_url: &str) -> Result<ExtractedArticle> {
             out.author = json_author(object);
         }
         // The publisher's structured date is the most reliable one on the page.
-        if let Some(date) = json_string(object, &["datePublished", "dateCreated"]) {
-            if !json_dated {
-                out.published_at = Some(date);
-                json_dated = true;
-            }
+        if !json_dated
+            && let Some(date) = json_string(object, &["datePublished", "dateCreated"])
+        {
+            out.published_at = Some(date);
+            json_dated = true;
         }
         if out.description.is_none() {
             out.description = json_string(object, &["description"]);
