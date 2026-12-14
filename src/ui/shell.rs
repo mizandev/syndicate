@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{AppSnapshot, Route, SyndicateCore};
-use crate::domain::{DraftStatus, LlmProvider, NicheSearchTerm};
+use crate::domain::{DraftStatus, LlmProvider};
 use crate::ui::views;
 
 pub struct SyndicateShell {
@@ -24,7 +24,6 @@ pub struct SyndicateShell {
     sidebar_collapsed: bool,
     selected_draft_id: Option<i64>,
     selected_article_id: Option<i64>,
-    query_input: Entity<InputState>,
     key_name_input: Entity<InputState>,
     key_value_input: Entity<InputState>,
     key_account_input: Entity<InputState>,
@@ -36,6 +35,9 @@ pub struct SyndicateShell {
     page_token_input: Entity<InputState>,
     page_task_running: bool,
     brand_studio: Entity<crate::ui::brand::BrandStudio>,
+    niche_editor: Entity<crate::ui::niches::NicheEditor>,
+    article_query: Entity<InputState>,
+    article_page: usize,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -45,9 +47,8 @@ impl SyndicateShell {
         let snapshot = core.snapshot();
         let selected_draft_id = snapshot.drafts.first().map(|d| d.id);
 
-        let query_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("e.g. \"open source AI\" OR \"local LLM\"")
-        });
+        let article_query =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search titles and outlets"));
 
         let key_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Label, e.g. groq-personal-1"));
@@ -66,8 +67,9 @@ impl SyndicateShell {
                 .placeholder("Paste a Facebook Page Access Token (stored encrypted)")
         });
 
-        let sub = cx.subscribe_in(&query_input, window, |_, _, ev: &InputEvent, _, cx| {
+        let sub = cx.subscribe_in(&article_query, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
+                this.article_page = 0;
                 cx.notify();
             }
         });
@@ -78,6 +80,14 @@ impl SyndicateShell {
             let runtime = core.runtime.handle().clone();
             cx.new(|cx| crate::ui::brand::BrandStudio::new(db, data_dir, runtime, window, cx))
         };
+        let niche_editor = {
+            let db = core.db.clone();
+            cx.new(|cx| crate::ui::niches::NicheEditor::new(db, window, cx))
+        };
+        let niches_sub = cx.subscribe(
+            &niche_editor,
+            |this, _, _: &crate::ui::niches::NichesChanged, cx| this.refresh_snapshot(cx),
+        );
 
         Self {
             core,
@@ -86,7 +96,6 @@ impl SyndicateShell {
             sidebar_collapsed: false,
             selected_draft_id,
             selected_article_id: None,
-            query_input,
             key_name_input,
             key_value_input,
             key_account_input,
@@ -98,7 +107,10 @@ impl SyndicateShell {
             page_token_input,
             page_task_running: false,
             brand_studio,
-            _subscriptions: vec![sub],
+            niche_editor,
+            article_query,
+            article_page: 0,
+            _subscriptions: vec![sub, niches_sub],
         }
     }
 
@@ -412,6 +424,10 @@ impl SyndicateShell {
             .icon(icon)
             .active(self.route == target)
             .on_click(cx.listener(move |this, _, window, cx| {
+                if target == Route::NichesAndFeeds && this.route != target {
+                    this.niche_editor
+                        .update(cx, |editor, cx| editor.reload(None, window, cx));
+                }
                 if target == Route::BrandStudio && this.route != target {
                     this.brand_studio
                         .update(cx, |studio, cx| studio.reload(None, window, cx));
@@ -622,62 +638,18 @@ impl Render for SyndicateShell {
                             .child(match self.route {
                                 Route::Overview => views::render_overview(&self.snapshot, cx).into_any_element(),
                                 Route::NichesAndFeeds => {
-                                    let add_term_entity = cx.entity().downgrade();
-                                    let toggle_term_entity = cx.entity().downgrade();
-                                    let delete_term_entity = cx.entity().downgrade();
                                     let run_ingestion_entity = cx.entity().downgrade();
+                                    let page_entity = cx.entity().downgrade();
                                     views::render_niches_and_feeds(
                                         &self.snapshot,
-                                        &self.query_input,
-                                        move |_, cx| {
-                                            if let Some(view) = add_term_entity.upgrade() {
+                                        self.niche_editor.clone().into_any_element(),
+                                        &self.article_query,
+                                        self.article_page,
+                                        move |page, _, cx| {
+                                            if let Some(view) = page_entity.upgrade() {
                                                 view.update(cx, |this, cx| {
-                                                    let term = this.query_input.read(cx).value().to_string().trim().to_string();
-                                                    if term.is_empty() {
-                                                        this.status_note = Some("Enter a search term first.".into());
-                                                    } else if let Some(niche) = this.snapshot.niches.first() {
-                                                        let record = NicheSearchTerm {
-                                                            id: 0,
-                                                            niche_id: niche.id.clone(),
-                                                            term,
-                                                            is_active: true,
-                                                            poll_interval_minutes: 30,
-                                                            created_at: String::new(),
-                                                            updated_at: String::new(),
-                                                        };
-                                                        match this.core.db.save_search_term(&record) {
-                                                            Ok(_) => this.status_note = Some("Google News search term saved.".into()),
-                                                            Err(error) => this.status_note = Some(format!("Could not save search term: {error}").into()),
-                                                        }
-                                                        this.refresh_snapshot(cx);
-                                                    } else {
-                                                        this.status_note = Some("Create a niche before adding search terms.".into());
-                                                    }
+                                                    this.article_page = page;
                                                     cx.notify();
-                                                });
-                                            }
-                                        },
-                                        move |term_id, active, _, cx| {
-                                            if let Some(view) = toggle_term_entity.upgrade() {
-                                                view.update(cx, |this, cx| {
-                                                    match this.core.db.set_search_term_active(term_id, active) {
-                                                        Ok(true) => this.status_note = Some(if active { "Search term resumed." } else { "Search term paused." }.into()),
-                                                        Ok(false) => this.status_note = Some("Search term was not found.".into()),
-                                                        Err(error) => this.status_note = Some(format!("Could not update search term: {error}").into()),
-                                                    }
-                                                    this.refresh_snapshot(cx);
-                                                });
-                                            }
-                                        },
-                                        move |term_id, _, cx| {
-                                            if let Some(view) = delete_term_entity.upgrade() {
-                                                view.update(cx, |this, cx| {
-                                                    match this.core.db.delete_search_term(term_id) {
-                                                        Ok(true) => this.status_note = Some("Search term removed.".into()),
-                                                        Ok(false) => this.status_note = Some("Search term was not found.".into()),
-                                                        Err(error) => this.status_note = Some(format!("Could not remove search term: {error}").into()),
-                                                    }
-                                                    this.refresh_snapshot(cx);
                                                 });
                                             }
                                         },
