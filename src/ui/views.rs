@@ -409,11 +409,14 @@ pub fn friendly_date(value: Option<&str>) -> String {
     if let Ok(when) = chrono::DateTime::parse_from_rfc2822(raw) {
         return when.with_timezone(&chrono::Local).format(format).to_string();
     }
-    // Older entries kept the publisher's own local time without a zone.
-    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S") {
-        return naive.format(format).to_string();
+    // Older entries kept the publisher's own wording or local time without a zone.
+    match crate::ingestion::dates::parse(raw) {
+        Some(crate::ingestion::dates::Parsed::Zoned(when)) => {
+            when.with_timezone(&chrono::Local).format(format).to_string()
+        }
+        Some(crate::ingestion::dates::Parsed::Local(naive)) => naive.format(format).to_string(),
+        None => raw.to_string(),
     }
-    raw.to_string()
 }
 
 /// Article text with its light markup drawn: "## " subheadings, "• " list items, "> "
@@ -528,7 +531,12 @@ pub fn render_niches_and_feeds(
                     let title = if article.title.trim().is_empty() { "Untitled article" } else { article.title.as_str() };
                     let article_id = article.id;
                     let selected = selected_article_id == Some(article.id);
-                    let image = article.image_url.as_ref().and_then(|u| article_images.get(u)).cloned();
+                    let image = article
+                        .image_url
+                        .as_ref()
+                        .filter(|u| !crate::extraction::images::is_noise(u))
+                        .and_then(|u| article_images.get(u))
+                        .cloned();
                     let toggle = on_select_article.clone();
                     let toggle_button = on_select_article.clone();
                     let open_source = on_open_article.clone();

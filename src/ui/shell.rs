@@ -246,7 +246,12 @@ impl SyndicateShell {
         let (visible, ..) = views::visible_articles(&self.snapshot, &query, self.article_page);
         let data_dir = self.core.data_dir.clone();
         let mut wanted = Vec::new();
-        for url in visible.iter().filter_map(|a| a.image_url.clone()) {
+        // Older saves may hold a site badge or logo instead of a photo.
+        for url in visible
+            .iter()
+            .filter_map(|a| a.image_url.clone())
+            .filter(|u| !crate::extraction::images::is_noise(u))
+        {
             if self.article_images.contains_key(&url) || self.failed_images.contains(&url) {
                 continue;
             }

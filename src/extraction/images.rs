@@ -9,8 +9,13 @@ use url::Url;
 
 /// Logos, icons, avatars, share buttons, ads, tracking pixels and Google News assets.
 static NOISE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:avatar|author|profile|logo|icon|favicon|share|facebook|twitter|badge|google_preferred|preferred_source|news\.google\.com|gstatic\.com|googleusercontent\.com|/ads?/|(?:^|[-_/])ad(?:vert)?[-_/]|banner[-_]?ad|ad[-_]?banner|tracking|spacer|pixel|placeholder|spinner|loader|\.svg(?:$|\?))").unwrap()
+    Regex::new(r"(?i)(?:avatar|author|profile|logo|icon|favicon|share|facebook|twitter|badge|google_preferred|preferred_source|news\.google\.com|google[-_]?news|gstatic\.com|googleusercontent\.com|/ads?/|(?:^|[-_/])ad(?:vert)?[-_/]|banner[-_]?ad|ad[-_]?banner|tracking|spacer|pixel|placeholder|spinner|loader|\.svg(?:$|\?))").unwrap()
 });
+
+/// Logos, icons, badges and ad images that are never the story's photo.
+pub fn is_noise(url: &str) -> bool {
+    NOISE.is_match(url)
+}
 
 /// Thumbnails and small previews (`/thumb/`, `-150x150.jpg`, `?w=120`).
 static THUMBNAIL: LazyLock<Regex> = LazyLock::new(|| {

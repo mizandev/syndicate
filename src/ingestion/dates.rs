@@ -43,10 +43,81 @@ pub fn parse(raw: &str) -> Option<Parsed> {
             return Some(Parsed::Local(d));
         }
     }
-    NaiveDate::parse_from_str(raw.get(..10)?, "%Y-%m-%d")
-        .ok()
+    if let Some(d) = raw
+        .get(..10)
+        .and_then(|head| NaiveDate::parse_from_str(head, "%Y-%m-%d").ok())
         .and_then(|d| d.and_hms_opt(0, 0, 0))
-        .map(Parsed::Local)
+    {
+        return Some(Parsed::Local(d));
+    }
+    parse_written(raw).map(Parsed::Local)
+}
+
+/// Dates as sites print them: "12:43 pm, 8 June 2023, Thu", "June 8, 2023 12:43",
+/// "৮ জুন ২০২৩, ১২:৪৩". Read as the site's local time.
+fn parse_written(raw: &str) -> Option<NaiveDateTime> {
+    use std::sync::LazyLock;
+    static DAY_MONTH_YEAR: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(\d{1,2})(?:st|nd|rd|th)?\s+([\p{L}\p{M}]+)\.?,?\s+(\d{4})").unwrap());
+    static MONTH_DAY_YEAR: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"([\p{L}\p{M}]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})").unwrap());
+    static TIME: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)\b(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?\.?m?\b").unwrap());
+
+    // Bengali digits become ASCII so one set of patterns covers both.
+    let text: String = raw
+        .chars()
+        .map(|c| match c {
+            '০'..='৯' => char::from(b'0' + (c as u32 - '০' as u32) as u8),
+            _ => c,
+        })
+        .collect();
+    let (day, month, year) = DAY_MONTH_YEAR
+        .captures_iter(&text)
+        .find_map(|c| Some((c[1].parse().ok()?, month_number(&c[2])?, c[3].parse().ok()?)))
+        .or_else(|| {
+            MONTH_DAY_YEAR
+                .captures_iter(&text)
+                .find_map(|c| Some((c[2].parse().ok()?, month_number(&c[1])?, c[3].parse().ok()?)))
+        })?;
+    let date = NaiveDate::from_ymd_opt(year, month, day)?;
+    let (mut hour, minute) = TIME
+        .captures(&text)
+        .and_then(|c| {
+            let h: u32 = c[1].parse().ok()?;
+            let m: u32 = c[2].parse().ok()?;
+            let h = match c.get(3).map(|x| x.as_str().to_ascii_lowercase()) {
+                Some(ref p) if p == "p" && h < 12 => h + 12,
+                Some(ref p) if p == "a" && h == 12 => 0,
+                _ => h,
+            };
+            Some((h, m))
+        })
+        .unwrap_or((0, 0));
+    if hour > 23 {
+        hour = 0;
+    }
+    date.and_hms_opt(hour, minute.min(59), 0)
+}
+
+fn month_number(name: &str) -> Option<u32> {
+    let lower = name.to_lowercase();
+    const ENGLISH: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    if lower.len() >= 3
+        && let Some(ix) = ENGLISH.iter().position(|m| lower.starts_with(m))
+    {
+        return Some(ix as u32 + 1);
+    }
+    const BENGALI: [&str; 12] = [
+        "জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন", "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর",
+    ];
+    // Bengali spellings vary (জানুয়ারী, আগষ্ট), so compare the first two letters, but
+    // "মে" (May) must match exactly.
+    let prefix: String = lower.chars().take(2).collect();
+    BENGALI
+        .iter()
+        .position(|m| if *m == "মে" { lower == "মে" } else { m.chars().take(2).collect::<String>() == prefix })
+        .map(|ix| ix as u32 + 1)
 }
 
 /// Where the stored date came from.
@@ -129,6 +200,22 @@ pub fn reconcile(feed: Option<&str>, publisher: Option<&str>, now: DateTime<Utc>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_dates_written_out_by_sites() {
+        let at = |s: &str| match parse(s) {
+            Some(Parsed::Local(n)) => n.format("%Y-%m-%d %H:%M").to_string(),
+            other => format!("{other:?}"),
+        };
+        assert_eq!(month_number("June"), Some(6));
+        assert!(parse_written("12:43 pm, 8 June 2023, Thu").is_some(), "written");
+        assert_eq!(at("12:43 pm, 8 June 2023, Thu"), "2023-06-08 12:43");
+        assert_eq!(at("1:08 pm, 31 October 2024, Thu"), "2024-10-31 13:08");
+        assert_eq!(at("June 8, 2023 9:05 AM"), "2023-06-08 09:05");
+        assert_eq!(at("৮ জুন ২০২৩, ১২:৪৩"), "2023-06-08 12:43");
+        assert_eq!(at("৫ মে ২০২৪"), "2024-05-05 00:00");
+        assert!(parse("yesterday").is_none());
+    }
 
     fn now() -> DateTime<Utc> {
         DateTime::parse_from_rfc3339("2026-12-14T10:00:00Z").unwrap().with_timezone(&Utc)

@@ -126,7 +126,7 @@ pub fn extract_article(html: &str, page_url: &str) -> Result<ExtractedArticle> {
         out.title.as_deref(),
         out.og_image.as_deref(),
     )
-    .or_else(|| out.og_image.clone());
+    .or_else(|| out.og_image.clone().filter(|u| !images::is_noise(u)));
     if out.article_text == page_body {
         out.article_html = page_html;
     }
@@ -160,7 +160,8 @@ fn drop_bylines(paragraphs: Vec<String>, author: Option<&str>) -> Vec<String> {
             }
             let lower = p.to_lowercase();
             let is_author = author.as_deref().is_some_and(|a| !a.is_empty() && lower == a);
-            !(BYLINE.is_match(p.trim()) || is_author)
+            let bare = p.trim_start_matches(['•', '>', '#', ' ']);
+            !(BYLINE.is_match(bare.trim()) || is_author)
         })
         .map(|(_, p)| p)
         .collect()

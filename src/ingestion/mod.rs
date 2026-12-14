@@ -374,6 +374,21 @@ pub fn http_client() -> anyhow::Result<reqwest::Client> {
         .build()?)
 }
 
+/// A page that only says access was refused ("Access Denied", "Just a moment...") is not
+/// the story; the feed's headline is kept instead.
+fn reject_block_page(
+    article: crate::extraction::ExtractedArticle,
+) -> anyhow::Result<crate::extraction::ExtractedArticle> {
+    static BLOCKED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(?:access denied|just a moment|attention required|403 forbidden|forbidden|request blocked|are you a robot|captcha|error 40[34]|page not found|404)\b").unwrap()
+    });
+    let title = article.title.as_deref().unwrap_or("").trim();
+    if BLOCKED.is_match(title) && article.article_text.chars().count() < 600 {
+        anyhow::bail!("the site refused the request ({title})");
+    }
+    Ok(article)
+}
+
 /// Fetches a story page and extracts it. When the page yields little text (script-built
 /// pages) and links an AMP copy, the AMP copy is used if it gives more.
 pub async fn fetch_article(
@@ -390,13 +405,13 @@ pub async fn fetch_article(
     if fetched.html.is_empty() {
         return (fetched, Err(anyhow::anyhow!("page could not be fetched")));
     }
-    let mut extracted = extract_article(&fetched.html, url);
+    let mut extracted = extract_article(&fetched.html, url).and_then(reject_block_page);
     let thin = extracted
         .as_ref()
         .map_or(true, |a| a.article_text.chars().count() < 300);
     if thin && let Some(amp) = amp_url(&fetched.html, url) {
         let amp_fetch = fetch_with_local_fallback(client, &amp, browser_override).await;
-        if let Ok(amp_article) = extract_article(&amp_fetch.html, &amp) {
+        if let Ok(amp_article) = extract_article(&amp_fetch.html, &amp).and_then(reject_block_page) {
             let longer = extracted
                 .as_ref()
                 .map_or(true, |a| amp_article.article_text.len() > a.article_text.len());
