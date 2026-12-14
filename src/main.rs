@@ -21,6 +21,10 @@ fn main() {
 
         let window_options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1240.), px(820.)), cx)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Syndicate".into()),
+                ..Default::default()
+            }),
             ..Default::default()
         };
 
