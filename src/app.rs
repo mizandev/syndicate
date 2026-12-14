@@ -26,6 +26,23 @@ pub enum Route {
 }
 
 impl Route {
+    /// Screen to open at launch: `SYNDICATE_START_ROUTE` (e.g. `review`), else Overview.
+    /// Used for documentation screenshots and quick testing of one screen.
+    pub fn from_env() -> Self {
+        match std::env::var("SYNDICATE_START_ROUTE")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "niches" | "feeds" => Self::NichesAndFeeds,
+            "review" => Self::ReviewGate,
+            "brand" => Self::BrandStudio,
+            "ai" => Self::AiProviders,
+            "facebook" | "settings" => Self::FacebookSettings,
+            _ => Self::Overview,
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Overview => "Overview",

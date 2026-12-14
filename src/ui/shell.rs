@@ -74,7 +74,7 @@ impl SyndicateShell {
         Self {
             core,
             snapshot,
-            route: Route::Overview,
+            route: Route::from_env(),
             sidebar_collapsed: false,
             selected_draft_id,
             selected_article_id: None,
