@@ -21,6 +21,8 @@ struct Site {
     url: String,
     /// Hand-checked CSS selector of the article body; `None` when the site blocks readers.
     body: Option<String>,
+    /// Part of the main photo's address, checked by hand (the story's own photo, not og:image).
+    photo: Option<String>,
 }
 
 fn read_sites() -> Vec<Site> {
@@ -30,10 +32,12 @@ fn read_sites() -> Vec<Site> {
         .filter_map(|l| {
             let mut cols = l.split('\t');
             let (name, url, body) = (cols.next()?, cols.next()?, cols.next()?);
+            let photo = cols.next().unwrap_or("-").trim();
             Some(Site {
                 name: name.trim().into(),
                 url: url.trim().into(),
                 body: (body.trim() != "-").then(|| body.trim().into()),
+                photo: (photo != "-").then(|| photo.into()),
             })
         })
         .collect()
@@ -142,11 +146,11 @@ impl Score {
     }
 }
 
-fn score(t: &Truth, got: &syndicate::extraction::ExtractedArticle) -> Score {
+fn score(t: &Truth, photo: Option<&str>, got: &syndicate::extraction::ExtractedArticle) -> Score {
     let title = got.title.as_deref().map(norm).unwrap_or_default();
     let title_ok = !title.is_empty() && t.titles.iter().any(|w| *w == title || w.starts_with(&title));
-    let image_ok = match (&t.og_image, &got.lead_image) {
-        (Some(want), Some(have)) => have.replace("&amp;", "&") == *want,
+    let image_ok = match (photo, &got.lead_image) {
+        (Some(want), Some(have)) => have.contains(want),
         (None, _) => true,
         _ => false,
     };
@@ -182,7 +186,7 @@ fn audit(verbose: bool) {
         // The app parses the plain response, and the browser copy only when that is blocked.
         let input = if syndicate::fetcher::is_waf_challenge(&raw) || raw.is_empty() { &rendered } else { &raw };
         let got = syndicate::extraction::extract_article(input, &site.url).unwrap_or_default();
-        let s = score(&t, &got);
+        let s = score(&t, site.photo.as_deref(), &got);
         let total = s.total();
         sum += total;
         n += 1;
@@ -192,7 +196,7 @@ fn audit(verbose: bool) {
         );
         if verbose {
             println!("   want title: {:?}\n   got  title: {:?}", t.titles, got.title);
-            println!("   want image: {:?}\n   got  image: {:?}", t.og_image, got.lead_image);
+            println!("   want photo: {:?} (og:image {:?})\n   got  photo: {:?}", site.photo, t.og_image, got.lead_image);
             let text = norm(&got.article_text);
             for p in t.paragraphs.iter().filter(|p| !text.contains(p.as_str())) {
                 println!("   missing: {}", p.chars().take(90).collect::<String>());

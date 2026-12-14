@@ -80,11 +80,18 @@ pub fn has_bengali(text: &str) -> bool {
     text.chars().any(|c| ('\u{0980}'..='\u{09FF}').contains(&c))
 }
 
-/// Text that switches to the Bengali font when it contains Bengali.
+/// Weight for Bengali body text. UN Bangla Regular has hairline strokes that look faint on
+/// screen at UI sizes, so body text uses the bold face (the closest match to this weight).
+pub const BENGALI_BODY_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
+
+/// Text that switches to the Bengali font (and a heavier weight) when it contains Bengali.
+/// Callers that set their own weight afterwards (headlines) keep theirs.
 pub fn content_text(text: impl Into<SharedString>, cx: &App) -> Div {
     let text: SharedString = text.into();
     div()
-        .when_some(font_for(&text, cx), |d, f| d.font_family(f))
+        .when_some(font_for(&text, cx), |d, f| {
+            d.font_family(f).font_weight(BENGALI_BODY_WEIGHT)
+        })
         .child(text)
 }
 

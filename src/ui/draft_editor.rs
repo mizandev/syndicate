@@ -339,7 +339,10 @@ impl Render for DraftEditor {
             cx,
         );
         let editor = v_flex()
-            .when_some(content_font, |this, font| this.font_family(font))
+            .when_some(content_font, |this, font| {
+                this.font_family(font)
+                    .font_weight(crate::ui::fonts::BENGALI_BODY_WEIGHT)
+            })
             .flex_1()
             .min_w(px(320.))
             .gap_2()

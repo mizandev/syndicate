@@ -7,6 +7,8 @@
 //! teaser in JSON-LD, so the page wins when it is clearly longer. Paragraphs are kept,
 //! separated by blank lines.
 
+pub mod images;
+
 use anyhow::{Result, bail};
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
@@ -20,7 +22,11 @@ pub struct ExtractedArticle {
     pub published_at: Option<String>,
     pub description: Option<String>,
     pub site_name: Option<String>,
+    /// The story's own main photo, or `og_image` when the page has none.
     pub lead_image: Option<String>,
+    /// The social preview image; often watermarked or carrying an ad banner.
+    #[serde(default)]
+    pub og_image: Option<String>,
     pub article_text: String,
     pub article_html: Option<String>,
 }
@@ -47,8 +53,9 @@ pub fn extract_article(html: &str, page_url: &str) -> Result<ExtractedArticle> {
         &["og:description", "description", "twitter:description"],
     );
     out.site_name = first_meta(&document, &["og:site_name"]);
-    out.lead_image = first_meta(&document, &["og:image", "twitter:image"])
+    out.og_image = first_meta(&document, &["og:image", "twitter:image"])
         .and_then(|v| resolve_url(base.as_ref(), &v));
+    // JSON-LD's datePublished is checked first below; these are the fallbacks.
     out.published_at = first_meta(
         &document,
         &[
@@ -68,6 +75,10 @@ pub fn extract_article(html: &str, page_url: &str) -> Result<ExtractedArticle> {
 
     let json_ld = json_ld_objects(&document);
     let mut json_body = String::new();
+    let mut json_dated = false;
+    if out.published_at.is_none() {
+        out.published_at = first_attr(&document, &["article time[datetime]", "time[datetime]"], "datetime");
+    }
     for object in &json_ld {
         if out.title.is_none() {
             out.title = json_string(object, &["headline", "name"]);
@@ -75,14 +86,18 @@ pub fn extract_article(html: &str, page_url: &str) -> Result<ExtractedArticle> {
         if out.author.is_none() {
             out.author = json_author(object);
         }
-        if out.published_at.is_none() {
-            out.published_at = json_string(object, &["datePublished", "dateCreated"]);
+        // The publisher's structured date is the most reliable one on the page.
+        if let Some(date) = json_string(object, &["datePublished", "dateCreated"]) {
+            if !json_dated {
+                out.published_at = Some(date);
+                json_dated = true;
+            }
         }
         if out.description.is_none() {
             out.description = json_string(object, &["description"]);
         }
-        if out.lead_image.is_none() {
-            out.lead_image = json_image(object).and_then(|v| resolve_url(base.as_ref(), &v));
+        if out.og_image.is_none() {
+            out.og_image = json_image(object).and_then(|v| resolve_url(base.as_ref(), &v));
         }
         if json_body.is_empty() {
             json_body = object
@@ -97,8 +112,21 @@ pub fn extract_article(html: &str, page_url: &str) -> Result<ExtractedArticle> {
     let (page_paragraphs, page_html) = readable_paragraphs(html, page_url)
         .filter(|(p, _)| p.iter().map(String::len).sum::<usize>() >= 200)
         .unwrap_or_else(|| (extract_body_paragraphs(&document), None));
-    let page_body = page_paragraphs.join("\n\n");
+    let page_body = drop_bylines(page_paragraphs.clone(), out.author.as_deref()).join("\n\n");
+    let json_body = drop_bylines(
+        json_body.split("\n\n").map(str::to_string).collect(),
+        out.author.as_deref(),
+    )
+    .join("\n\n");
     out.article_text = choose_body(&json_body, &page_body, page_paragraphs.len());
+    out.lead_image = images::main_photo(
+        &document,
+        page_html.as_deref(),
+        page_url,
+        out.title.as_deref(),
+        out.og_image.as_deref(),
+    )
+    .or_else(|| out.og_image.clone());
     if out.article_text == page_body {
         out.article_html = page_html;
     }
@@ -112,6 +140,30 @@ pub fn extract_article(html: &str, page_url: &str) -> Result<ExtractedArticle> {
         bail!("no meaningful article body found");
     }
     Ok(out)
+}
+
+/// Removes author, "Published/Updated" and dateline lines from the top of a story.
+fn drop_bylines(paragraphs: Vec<String>, author: Option<&str>) -> Vec<String> {
+    static BYLINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)^(?:by\s|author\b|written by|reporter\b|staff (?:correspondent|reporter)|published\b|updated\b|posted\s*:|lead\s*image|reading time|লেখক|প্রতিবেদক|নিজস্ব প্রতিবেদক|স্টাফ রিপোর্টার|ডেস্ক রিপোর্ট|প্রকাশ(?:িত)?\s*:|প্রকাশের সময়|আপডেট\s*:|হালনাগাদ|পড়ার সময়)",
+        )
+        .unwrap()
+    });
+    let author = author.map(|a| normalize_text(a).to_lowercase());
+    paragraphs
+        .into_iter()
+        .enumerate()
+        .filter(|(i, p)| {
+            if *i >= 4 || p.chars().count() > 160 {
+                return true;
+            }
+            let lower = p.to_lowercase();
+            let is_author = author.as_deref().is_some_and(|a| !a.is_empty() && lower == a);
+            !(BYLINE.is_match(p.trim()) || is_author)
+        })
+        .map(|(_, p)| p)
+        .collect()
 }
 
 /// Echosphere's rule: the page wins over JSON-LD when it has at least 3 paragraphs and is

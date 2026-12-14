@@ -1,11 +1,11 @@
-# name	url	CSS selector of the article body (checked by hand); "-" = site blocks automated readers
-dhakadiary	https://thedhakadiary.com/news/25449	.article-body
-dhakapost	https://www.dhakapost.com/country/480450	-
-samakal	https://samakal.com/bangladesh/article/371282/%E0%A6%A5%E0%A6%BF%E0%A7%9F%E0%A7%87%E0%A6%9F%E0%A6%BE%E0%A6%B0-%E0%A6%97%E0%A7%8D%E0%A6%B0%E0%A7%8D%E0%A6%AF%E0%A6%BE%E0%A6%9C%E0%A7%81%E0%A7%9F%E0%A7%87%E0%A6%9F%E0%A6%A6%E0%A7%87%E0%A6%B0-%E0%A6%A8%E0%A6%A4%E0%A7%81%E0%A6%A8-%E0%A6%AA%E0%A7%8D%E0%A6%B2%E0%A7%8D%E0%A6%AF%E0%A6%BE%E0%A6%9F%E0%A6%AB%E0%A6%B0%E0%A7%8D%E0%A6%AE-%E0%A6%9F%E0%A6%BF%E0%A6%9C%E0%A6%BF%E0%A6%8F%E0%A6%AC%E0%A6%BF	#contentDetails
-bonikbarta	https://en.bonikbarta.com/bangladesh/ZFaumCdeYSdOgnaH	.post-body .prose
-unb	https://unb.com.bd/category/Politics/11-party-alliance-plotting-to-create-instability-swapon/194683	.news-article-text-block
-prothomalo-amp	https://www.prothomalo.com/amp/story/bangladesh/0h8h3m135o	.story-element-text
-dailystar	https://www.thedailystar.net/opinion/views/news/the-rohingya-need-unified-strategy-not-piecemeal-efforts-4262401	.block-field-blocknodenewsbody .text-formatted
-bdnews24	https://bangla.bdnews24.com/campus/7f6e38017866	.details-brief
-probashirdiganta	https://www.probashirdiganta.com/news/details-7422489896a9baf2a39a1e	#details-body .post-details
-dhakatimes24	https://www.dhakatimes24.com/2026/09/05/412083	.news_details_content
+# name	url	CSS selector of the article body	part of the main photo's address (both checked by hand; "-" = site blocks automated readers)
+dhakadiary	https://thedhakadiary.com/news/25449	.article-body	storage/media_image/v4bpCQgW9mf11wKvcRdm3IBXiHVzZfSpt3YnO272
+dhakapost	https://www.dhakapost.com/country/480450	-	-
+samakal	https://samakal.com/bangladesh/article/371282/%E0%A6%A5%E0%A6%BF%E0%A7%9F%E0%A7%87%E0%A6%9F%E0%A6%BE%E0%A6%B0-%E0%A6%97%E0%A7%8D%E0%A6%B0%E0%A7%8D%E0%A6%AF%E0%A6%BE%E0%A6%9C%E0%A7%81%E0%A7%9F%E0%A7%87%E0%A6%9F%E0%A6%A6%E0%A7%87%E0%A6%B0-%E0%A6%A8%E0%A6%A4%E0%A7%81%E0%A6%A8-%E0%A6%AA%E0%A7%8D%E0%A6%B2%E0%A7%8D%E0%A6%AF%E0%A6%BE%E0%A6%9F%E0%A6%AB%E0%A6%B0%E0%A7%8D%E0%A6%AE-%E0%A6%9F%E0%A6%BF%E0%A6%9C%E0%A6%BF%E0%A6%8F%E0%A6%AC%E0%A6%BF	#contentDetails	5-1788609571
+bonikbarta	https://en.bonikbarta.com/bangladesh/ZFaumCdeYSdOgnaH	.post-body .prose	3_5WgQkWP
+unb	https://unb.com.bd/category/Politics/11-party-alliance-plotting-to-create-instability-swapon/194683	.news-article-text-block	news/2523552
+prothomalo-amp	https://www.prothomalo.com/amp/story/bangladesh/0h8h3m135o	.story-element-text	BILIA-Auditorium
+dailystar	https://www.thedailystar.net/opinion/views/news/the-rohingya-need-unified-strategy-not-piecemeal-efforts-4262401	.block-field-blocknodenewsbody .text-formatted	OP2__Rohingya_refugees.jpg
+bdnews24	https://bangla.bdnews24.com/campus/7f6e38017866	.details-brief	sonargaon-university-orientaion-050926-1788594315
+probashirdiganta	https://www.probashirdiganta.com/news/details-7422489896a9baf2a39a1e	#details-body .post-details	442e13aa71ca6592f9c5b5376297c456
+dhakatimes24	https://www.dhakatimes24.com/2026/09/05/412083	.news_details_content	image-412083-1788584317

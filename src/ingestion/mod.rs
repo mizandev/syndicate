@@ -1,3 +1,4 @@
+pub mod dates;
 pub mod dedupe;
 pub mod discovery;
 pub mod google_news;
@@ -39,6 +40,8 @@ pub struct IngestionReport {
     /// New articles recognised as the same story from another outlet and merged.
     pub stories_merged: usize,
     pub article_fetch_failures: usize,
+    /// Articles whose Google News date was off from the publisher's own date.
+    pub dates_corrected: usize,
 }
 
 /// Runs one complete local ingestion pass over active niche search terms and optional RSS feeds.
@@ -183,7 +186,8 @@ async fn ingest_feed(
             .map(crate::parser::rss::summary_to_plain_text)
             .filter(|text| !text.is_empty());
         let mut image = None;
-        let mut published = item.published_at.clone();
+        let feed_date = item.published_at.clone();
+        let mut publisher_date = None;
         let mut source_name = if item.source_name.trim().is_empty() {
             fallback_source.to_string()
         } else {
@@ -213,7 +217,7 @@ async fn ingest_feed(
                             status = "enriched".to_string();
                         }
                         image = article.lead_image;
-                        published = article.published_at.or(published);
+                        publisher_date = article.published_at;
                         source_name = article.site_name.unwrap_or(source_name);
                         fetch_tier = fetched.tier_used.to_string();
                     }
@@ -228,6 +232,11 @@ async fn ingest_feed(
             }
         }
 
+        let dates = dates::reconcile(feed_date.as_deref(), publisher_date.as_deref(), chrono::Utc::now());
+        if dates.feed_was_wrong {
+            report.dates_corrected += 1;
+        }
+        let published = dates.published_at;
         let digest = Sha256::digest(canonical_url.as_bytes());
         let url_hash = digest
             .iter()
