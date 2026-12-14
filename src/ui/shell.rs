@@ -37,6 +37,7 @@ pub struct SyndicateShell {
     brand_studio: Entity<crate::ui::brand::BrandStudio>,
     niche_editor: Entity<crate::ui::niches::NicheEditor>,
     settings_panel: Entity<crate::ui::settings::SettingsPanel>,
+    draft_editor: Entity<crate::ui::draft_editor::DraftEditor>,
     article_query: Entity<InputState>,
     article_page: usize,
     _subscriptions: Vec<Subscription>,
@@ -89,6 +90,35 @@ impl SyndicateShell {
             let db = core.db.clone();
             cx.new(|cx| crate::ui::settings::SettingsPanel::new(db, window, cx))
         };
+        let draft_editor = {
+            let db = core.db.clone();
+            let data_dir = core.data_dir.clone();
+            let runtime = core.runtime.handle().clone();
+            cx.new(|cx| {
+                crate::ui::draft_editor::DraftEditor::new(db, data_dir, runtime, window, cx)
+            })
+        };
+        {
+            let first = snapshot.drafts.first().cloned();
+            draft_editor.update(cx, |editor, cx| editor.set_draft(first, None, cx));
+        }
+        let draft_sub = cx.subscribe(&draft_editor, |this, _, event, cx| {
+            use crate::ui::draft_editor::DraftEvent;
+            match event {
+                DraftEvent::Approve(id) => {
+                    this.set_draft_status(*id, DraftStatus::Approved, None, "Approved. It will be posted in the next posting slot, or click Publish Now.", cx)
+                }
+                DraftEvent::Reject(id) => this.set_draft_status(
+                    *id,
+                    DraftStatus::Rejected,
+                    Some("Rejected in Review Gate"),
+                    "Rejected.",
+                    cx,
+                ),
+                DraftEvent::Publish(id) => this.start_publish(*id, cx),
+                DraftEvent::Saved => this.refresh_snapshot(cx),
+            }
+        });
         let settings_sub = cx.subscribe(
             &settings_panel,
             |this, _, _: &crate::ui::settings::SettingsSaved, cx| this.refresh_snapshot(cx),
@@ -118,9 +148,10 @@ impl SyndicateShell {
             brand_studio,
             niche_editor,
             settings_panel,
+            draft_editor,
             article_query,
             article_page: 0,
-            _subscriptions: vec![sub, niches_sub, settings_sub],
+            _subscriptions: vec![sub, niches_sub, settings_sub, draft_sub],
         }
     }
 
@@ -129,8 +160,37 @@ impl SyndicateShell {
         if self.selected_draft_id.is_none() {
             self.selected_draft_id = self.snapshot.drafts.first().map(|d| d.id);
         }
-        self.status_note = Some("Refreshed local SQLite snapshot.".into());
+        self.sync_draft_editor(cx);
         cx.notify();
+    }
+
+    /// Hands the selected draft (and publishing state) to the Review Gate editor.
+    fn sync_draft_editor(&mut self, cx: &mut Context<Self>) {
+        let selected = self
+            .selected_draft_id
+            .and_then(|id| self.snapshot.drafts.iter().find(|d| d.id == id))
+            .or_else(|| self.snapshot.drafts.first())
+            .cloned();
+        self.selected_draft_id = selected.as_ref().map(|d| d.id);
+        let publishing = self.publishing_draft;
+        self.draft_editor
+            .update(cx, |editor, cx| editor.set_draft(selected, publishing, cx));
+        cx.notify();
+    }
+
+    fn set_draft_status(
+        &mut self,
+        id: i64,
+        status: DraftStatus,
+        reason: Option<&str>,
+        done: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.status_note = Some(match self.core.db.update_draft_status(id, status, reason) {
+            Ok(_) => done.into(),
+            Err(error) => format!("Could not update the draft: {error}").into(),
+        });
+        self.refresh_snapshot(cx);
     }
 
     fn start_ingestion(&mut self, cx: &mut Context<Self>) {
@@ -171,7 +231,7 @@ impl SyndicateShell {
                     Ok(Err(error)) => format!("Ingestion failed: {error}"),
                     Err(error) => format!("Ingestion task failed: {error}"),
                 };
-                this.snapshot = this.core.snapshot();
+                this.refresh_snapshot(cx);
                 this.status_note = Some(note.into());
                 cx.notify();
             });
@@ -216,7 +276,7 @@ impl SyndicateShell {
                     Ok(Err(error)) => format!("Drafting failed: {error}"),
                     Err(error) => format!("Drafting task failed: {error}"),
                 };
-                this.snapshot = this.core.snapshot();
+                this.refresh_snapshot(cx);
                 if this.selected_draft_id.is_none() {
                     this.selected_draft_id = this.snapshot.drafts.first().map(|d| d.id);
                 }
@@ -233,6 +293,7 @@ impl SyndicateShell {
         }
         self.publishing_draft = Some(draft_id);
         self.status_note = Some("Publishing to Facebook...".into());
+        self.sync_draft_editor(cx);
         let db = self.core.db.clone();
         let data_dir = self.core.data_dir.clone();
         let master_key = self.core.master_key.clone();
@@ -262,7 +323,7 @@ impl SyndicateShell {
                     Ok(Err(error)) => format!("Publishing failed: {error:#}"),
                     Err(error) => format!("Publishing task failed: {error}"),
                 };
-                this.snapshot = this.core.snapshot();
+                this.refresh_snapshot(cx);
                 this.status_note = Some(note.into());
                 cx.notify();
             });
@@ -317,7 +378,7 @@ impl SyndicateShell {
                     Ok(Err(error)) => format!("Could not connect Page: {error:#}"),
                     Err(error) => format!("Page task failed: {error}"),
                 };
-                this.snapshot = this.core.snapshot();
+                this.refresh_snapshot(cx);
                 this.status_note = Some(note.into());
                 cx.notify();
             });
@@ -366,7 +427,7 @@ impl SyndicateShell {
                     Ok(Err(error)) => format!("Could not check Page: {error:#}"),
                     Err(error) => format!("Page task failed: {error}"),
                 };
-                this.snapshot = this.core.snapshot();
+                this.refresh_snapshot(cx);
                 this.status_note = Some(note.into());
                 cx.notify();
             });
@@ -511,13 +572,10 @@ impl Render for SyndicateShell {
             .unwrap_or_else(|| ":memory:".to_string());
 
         let entity_handle = cx.entity().downgrade();
-        let entity_approve = entity_handle.clone();
-        let entity_reject = entity_handle.clone();
         let entity_select_article = entity_handle.clone();
         let entity_open_article = entity_handle.clone();
         let entity_generate = entity_handle.clone();
         let entity_select_draft = entity_handle.clone();
-        let entity_publish = entity_handle.clone();
 
         h_flex()
             .size_full()
@@ -710,40 +768,11 @@ impl Render for SyndicateShell {
                                         if let Some(view) = entity_select_draft.upgrade() {
                                             view.update(cx, |this, cx| {
                                                 this.selected_draft_id = Some(id);
-                                                cx.notify();
+                                                this.sync_draft_editor(cx);
                                             });
                                         }
                                     },
-                                    move |id, _, cx| {
-                                        if let Some(view) = entity_approve.upgrade() {
-                                            view.update(cx, |this, cx| {
-                                                let _ = this.core.db.update_draft_status(
-                                                    id,
-                                                    DraftStatus::Approved,
-                                                    None,
-                                                );
-                                                this.refresh_snapshot(cx);
-                                            });
-                                        }
-                                    },
-                                    move |id, _, cx| {
-                                        if let Some(view) = entity_reject.upgrade() {
-                                            view.update(cx, |this, cx| {
-                                                let _ = this.core.db.update_draft_status(
-                                                    id,
-                                                    DraftStatus::Rejected,
-                                                    Some("Rejected in Review Gate"),
-                                                );
-                                                this.refresh_snapshot(cx);
-                                            });
-                                        }
-                                    },
-                                    self.publishing_draft,
-                                    move |id, _, cx| {
-                                        if let Some(view) = entity_publish.upgrade() {
-                                            view.update(cx, |this, cx| this.start_publish(id, cx));
-                                        }
-                                    },
+                                    self.draft_editor.clone().into_any_element(),
                                     cx,
                                 )
                                 .into_any_element(),

@@ -190,7 +190,12 @@ pub struct AppSnapshot {
     pub poll_interval_minutes: i64,
 }
 
+/// `SYNDICATE_DATA_DIR` points the app at another data folder (a demo or test profile);
+/// otherwise data lives in `%LOCALAPPDATA%/syndicate/Syndicate/data`.
 fn resolve_data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("SYNDICATE_DATA_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
     if let Some(proj) = ProjectDirs::from("io", "syndicate", "Syndicate") {
         return proj.data_local_dir().to_path_buf();
     }

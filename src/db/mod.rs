@@ -388,7 +388,7 @@ impl Database {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         Ok(conn.execute(
             "UPDATE niche_drafts SET headline=?1, body=?2, updated_at=datetime('now')
-             WHERE id=?3 AND status IN ('new', 'drafted', 'rejected')",
+             WHERE id=?3 AND status IN ('new', 'drafted', 'approved', 'rejected', 'dead_letter')",
             params![headline, body, draft_id],
         )? > 0)
     }

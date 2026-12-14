@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AppSnapshot;
-use crate::domain::{CanonicalArticle, DraftStatus, LlmProvider, NicheDraft};
+use crate::domain::{CanonicalArticle, DraftStatus, LlmProvider};
 
 /// Shared metric tile used across Overview and sub-dashboards.
 pub fn stat_card(
@@ -320,203 +320,96 @@ pub fn render_niches_and_feeds(
         )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn render_review_gate(
     snapshot: &AppSnapshot,
     selected_draft_id: Option<i64>,
     drafting_running: bool,
     on_generate: impl Fn(&mut Window, &mut App) + Clone + 'static,
     on_select: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
-    on_approve: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
-    on_reject: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
-    publishing_draft: Option<i64>,
-    on_publish: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
+    detail: AnyElement,
     cx: &App,
 ) -> impl IntoElement {
-    let selected: Option<&NicheDraft> = selected_draft_id
-        .and_then(|id| snapshot.drafts.iter().find(|d| d.id == id))
-        .or_else(|| snapshot.drafts.first());
-
+    let generate = on_generate.clone();
     h_flex()
         .gap_4()
-        .flex_1()
-        .min_h_0()
+        .items_start()
         .child(
             v_flex()
-                .w(px(320.))
+                .w(px(300.))
+                .flex_shrink_0()
                 .gap_2()
                 .p_3()
                 .rounded(cx.theme().radius)
                 .border_1()
                 .border_color(cx.theme().border)
                 .bg(cx.theme().group_box)
-                .child(div().font_bold().text_sm().child(format!(
-                    "Review Queue ({})",
-                    snapshot.drafts.len()
-                )))
-                .child({
-                    let generate = on_generate.clone();
-                    Button::new("generate-drafts")
-                        .small()
-                        .primary()
-                        .icon(IconName::Bot)
-                        .label(if drafting_running { "Generating Drafts..." } else { "Generate Drafts" })
-                        .disabled(drafting_running)
-                        .on_click(move |_, window, cx| generate(window, cx))
-                })
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .child(div().font_bold().text_sm().child(format!(
+                            "Queue ({})",
+                            snapshot.drafts.len()
+                        )))
+                        .child(
+                            Button::new("generate-drafts")
+                                .xsmall()
+                                .primary()
+                                .icon(IconName::Bot)
+                                .label(if drafting_running { "Writing..." } else { "Write Drafts" })
+                                .disabled(drafting_running)
+                                .on_click(move |_, window, cx| generate(window, cx)),
+                        ),
+                )
                 .when(snapshot.drafts.is_empty(), |this| {
                     this.child(
                         div()
-                            .p_4()
+                            .py_4()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("No pending drafts yet. Run ingestion in Niches & Feeds, then Generate Drafts to rewrite new articles with local Ollama or your free-tier keys."),
+                            .child("Nothing to review. Search for stories in Niches & Feeds, then click Write Drafts. Drafts are written with your free-tier AI keys."),
                     )
                 })
                 .children(snapshot.drafts.iter().map(|draft| {
                     let draft_id = draft.id;
-                    let is_selected = selected.is_some_and(|s| s.id == draft_id);
+                    let is_selected = selected_draft_id == Some(draft_id);
                     let select_cb = on_select.clone();
-                    Button::new(("draft-item", draft_id as usize))
-                        .small()
-                        .selected(is_selected)
-                        .label(match draft.status {
-                            DraftStatus::Drafted => draft.headline.clone(),
-                            other => format!("[{}] {}", status_badge(other), draft.headline),
-                        })
+                    v_flex()
+                        .id(("draft-row", draft_id as usize))
+                        .gap_0p5()
+                        .px_2()
+                        .py_1p5()
+                        .rounded(cx.theme().radius)
+                        .cursor_pointer()
+                        .border_1()
+                        .border_color(if is_selected { cx.theme().primary } else { cx.theme().border })
+                        .bg(if is_selected { cx.theme().background } else { cx.theme().group_box })
+                        .hover(|s| s.bg(cx.theme().background))
                         .on_click(move |_, window, cx| select_cb(draft_id, window, cx))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .line_clamp(2)
+                                .child(draft.headline.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(match draft.status {
+                                    DraftStatus::DeadLetter => cx.theme().danger,
+                                    _ => cx.theme().muted_foreground,
+                                })
+                                .truncate()
+                                .child(format!(
+                                    "{} • {}",
+                                    crate::ui::draft_editor::status_label(draft.status),
+                                    draft.source_name
+                                )),
+                        )
                 })),
         )
-        .child(
-            v_flex()
-                .flex_1()
-                .p_4()
-                .gap_3()
-                .rounded(cx.theme().radius)
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().group_box)
-                .map(|this| match selected {
-                    Some(draft) => {
-                        let id = draft.id;
-                        let approve_cb = on_approve.clone();
-                        let reject_cb = on_reject.clone();
-                        let publish_cb = on_publish.clone();
-                        let status = draft.status;
-                        let busy = publishing_draft.is_some();
-                        this.child(div().text_lg().font_bold().child(draft.headline.clone()))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "{} • {} • {} • {}",
-                                        status_badge(draft.status),
-                                        draft.niche_name,
-                                        draft.source_name,
-                                        draft.post_mode.as_str()
-                                    )),
-                            )
-                            .when_some(draft.last_error.clone(), |this, error| {
-                                this.child(
-                                    div()
-                                        .p_2()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(cx.theme().danger)
-                                        .text_xs()
-                                        .child(format!("Last publishing error: {error}")),
-                                )
-                            })
-                            .when_some(draft.social_hook.clone(), |this, hook| {
-                                this.child(div().font_semibold().child(hook))
-                            })
-                            .child(
-                                div()
-                                    .p_3()
-                                    .rounded(cx.theme().radius)
-                                    .bg(cx.theme().background)
-                                    .child(draft.body.clone()),
-                            )
-                            .when(!draft.other_sources.is_empty(), |this| {
-                                this.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(format!(
-                                            "Also reported by: {}",
-                                            draft
-                                                .other_sources
-                                                .iter()
-                                                .map(|s| s.name.as_str())
-                                                .collect::<Vec<_>>()
-                                                .join(", ")
-                                        )),
-                                )
-                            })
-                            .when_some(draft.engagement_question.clone(), |this, question| {
-                                this.child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(format!("Question: {question}")),
-                                )
-                            })
-                            .when(!draft.hashtags.is_empty(), |this| {
-                                this.child(div().text_xs().child(
-                                    draft
-                                        .hashtags
-                                        .iter()
-                                        .map(|t| format!("#{t}"))
-                                        .collect::<Vec<_>>()
-                                        .join(" "),
-                                ))
-                            })
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .when(matches!(status, DraftStatus::Drafted | DraftStatus::DeadLetter), |row| {
-                                        row.child(
-                                            Button::new("approve-draft")
-                                                .primary()
-                                                .icon(IconName::Check)
-                                                .label(if status == DraftStatus::DeadLetter { "Re-approve" } else { "Approve for Facebook" })
-                                                .on_click(move |_, window, cx| approve_cb(id, window, cx)),
-                                        )
-                                    })
-                                    .when(matches!(status, DraftStatus::Approved | DraftStatus::Publishing), |row| {
-                                        row.child(
-                                            Button::new("publish-draft")
-                                                .primary()
-                                                .icon(IconName::Globe)
-                                                .label(if publishing_draft == Some(id) || status == DraftStatus::Publishing {
-                                                    "Publishing..."
-                                                } else {
-                                                    "Publish to Facebook Page"
-                                                })
-                                                .disabled(busy || status == DraftStatus::Publishing)
-                                                .on_click(move |_, window, cx| publish_cb(id, window, cx)),
-                                        )
-                                    })
-                                    .when(status != DraftStatus::Publishing, |row| {
-                                        row.child(
-                                            Button::new("reject-draft")
-                                                .danger()
-                                                .icon(IconName::CircleX)
-                                                .label("Reject")
-                                                .on_click(move |_, window, cx| reject_cb(id, window, cx)),
-                                        )
-                                    }),
-                            )
-                    }
-                    None => this.child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("Select a draft from the queue to inspect caption, visual card preview, and Facebook dispatch controls."),
-                    ),
-                }),
-        )
+        .child(detail)
 }
 
 /// Inputs for the "Add AI key" form on the AI Providers screen.
@@ -781,13 +674,3 @@ pub fn render_facebook_settings(
         )
 }
 
-fn status_badge(status: DraftStatus) -> &'static str {
-    match status {
-        DraftStatus::New | DraftStatus::Drafted => "Needs review",
-        DraftStatus::Approved => "Approved",
-        DraftStatus::Publishing => "Publishing",
-        DraftStatus::Published => "Published",
-        DraftStatus::Rejected => "Rejected",
-        DraftStatus::DeadLetter => "Failed",
-    }
-}

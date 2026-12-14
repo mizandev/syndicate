@@ -1,4 +1,5 @@
 pub mod brand;
+pub mod draft_editor;
 pub mod niches;
 pub mod settings;
 pub mod shell;

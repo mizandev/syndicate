@@ -415,34 +415,85 @@ pub async fn render_brand_preview(
         .map(|n| n.source_attribution_label.clone())
         .unwrap_or_else(|| "Source:".to_string());
 
+    let source_label = format!("{label} {source}");
+    render_preview(
+        db,
+        data_dir,
+        branding,
+        &headline,
+        &source_label,
+        latest.as_ref().map(|d| d.canonical_item_id),
+        &format!("brand-{}-", branding.niche_id),
+    )
+    .await
+}
+
+/// Renders the card a draft would be posted with, using `headline` (which may contain
+/// unsaved edits) and the niche's current branding.
+pub async fn render_draft_preview(
+    db: &Database,
+    data_dir: &Path,
+    draft_id: i64,
+    headline: &str,
+) -> Result<PathBuf> {
+    let draft = db
+        .get_draft(draft_id)?
+        .with_context(|| format!("draft {draft_id} not found"))?;
+    let branding = db.niche_branding(&draft.niche_id)?;
+    let label = db
+        .list_niches()?
+        .into_iter()
+        .find(|n| n.id == draft.niche_id)
+        .map(|n| n.source_attribution_label)
+        .unwrap_or_else(|| "Source:".to_string());
+    let source_label = format!("{label} {}", draft.source_name);
+    render_preview(
+        db,
+        data_dir,
+        &branding,
+        headline,
+        &source_label,
+        Some(draft.canonical_item_id),
+        &format!("draft-{draft_id}-"),
+    )
+    .await
+}
+
+async fn render_preview(
+    db: &Database,
+    data_dir: &Path,
+    branding: &crate::domain::NicheBranding,
+    headline: &str,
+    source_label: &str,
+    canonical_item_id: Option<i64>,
+    prefix: &str,
+) -> Result<PathBuf> {
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .build()?;
     let mut background = None;
-    if let Some(draft) = &latest
-        && let Some(url) = db.article_lead_image(draft.canonical_item_id)?
+    if let Some(item_id) = canonical_item_id
+        && let Some(url) = db.article_lead_image(item_id)?
     {
         background = cache_source_image(&client, data_dir, &url).await.ok();
     }
 
     let dir = data_dir.join("media").join("previews");
     std::fs::create_dir_all(&dir)?;
-    let prefix = format!("brand-{}-", branding.niche_id);
     for entry in std::fs::read_dir(&dir)?.flatten() {
-        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+        if entry.file_name().to_string_lossy().starts_with(prefix) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
     // A fresh file name per render so the UI image cache never shows a stale preview.
     let output = dir.join(format!("{prefix}{}.png", chrono::Utc::now().timestamp_millis()));
     let date_label = chrono::Local::now().format("%d %b %Y").to_string();
-    let source_label = format!("{label} {source}");
     let browser = db.get_setting("browser.headless_path")?;
     render_card_png(
         &CardRenderRequest {
-            headline: &headline,
+            headline,
             date_label: &date_label,
-            source_label: &source_label,
+            source_label,
             background_path: background.as_deref(),
             branding,
         },
@@ -823,6 +874,22 @@ mod render_tests {
                 std::env::temp_dir().join(format!("syndicate-card-sample-{code}.png")),
             );
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Brand Studio's preview path end to end: no drafts yet, so a sample headline is used.
+    #[tokio::test]
+    async fn renders_brand_preview_without_drafts() {
+        if crate::fetcher::find_local_chromium(None).is_none() {
+            return;
+        }
+        let db = Database::open_in_memory().unwrap();
+        let branding = db.niche_branding("niche-tech-ai").unwrap();
+        let dir = std::env::temp_dir().join(format!("syndicate-preview-{}", uuid::Uuid::new_v4()));
+        let first = render_brand_preview(&db, &dir, &branding).await.unwrap();
+        let second = render_brand_preview(&db, &dir, &branding).await.unwrap();
+        assert!(second.exists());
+        assert!(!first.exists() || first == second, "older preview is cleaned up");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
