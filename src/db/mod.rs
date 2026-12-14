@@ -16,6 +16,7 @@ const INIT_SQL: &str = include_str!("../../migrations/0001_init.sql");
 const SEARCH_TERMS_SQL: &str = include_str!("../../migrations/0002_niche_search_terms.sql");
 const DEFAULT_TERM_SQL: &str = include_str!("../../migrations/0003_bd_job_syndicate_default.sql");
 const ITEM_NICHES_SQL: &str = include_str!("../../migrations/0004_item_niches_and_drafting.sql");
+const CLOUD_FIRST_SQL: &str = include_str!("../../migrations/0005_cloud_first_provider_chain.sql");
 
 /// Thread-safe handle to Syndicate's local SQLite database.
 pub struct Database {
@@ -87,6 +88,10 @@ impl Database {
         if !Self::migration_applied(conn, "0004_item_niches_and_drafting")? {
             Self::run_in_transaction(conn, ITEM_NICHES_SQL)
                 .context("failed to apply item-niche/drafting migration")?;
+        }
+        if !Self::migration_applied(conn, "0005_cloud_first_provider_chain")? {
+            Self::run_in_transaction(conn, CLOUD_FIRST_SQL)
+                .context("failed to apply cloud-first provider chain migration")?;
         }
         Ok(())
     }
@@ -841,8 +846,11 @@ mod tests {
             assert_eq!(rewrites, 1);
         }
         let settings = db.llm_task_settings(Some("niche-tech-ai"), "rewrite").unwrap().unwrap();
-        assert_eq!(settings.chain.len(), 3);
-        assert_eq!(settings.chain[2].0, LlmProvider::Ollama);
+        let providers: Vec<LlmProvider> = settings.chain.iter().map(|(p, _)| *p).collect();
+        assert_eq!(
+            providers,
+            vec![LlmProvider::Groq, LlmProvider::Gemini, LlmProvider::Cloudflare]
+        );
     }
 
     #[test]

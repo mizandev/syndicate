@@ -26,6 +26,9 @@ pub const MASTER_KEY_ENV: &str = "SYNDICATE_MASTER_KEY";
 const REWRITE_TASK: &str = "rewrite";
 const DEFAULT_OLLAMA_BASE_URL: &str = "http://localhost:11434/v1";
 const DEFAULT_OLLAMA_MODEL: &str = "llama3.2";
+const DEFAULT_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
+const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash-lite";
+const DEFAULT_CLOUDFLARE_MODEL: &str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const DEFAULT_DRAFTS_PER_NICHE: usize = 10;
 const THIN_SOURCE_CHARS: usize = 200;
 const MAX_DRAFT_HASHTAGS: usize = 4;
@@ -129,6 +132,10 @@ pub async fn run_drafting_once(
             .llm_task_settings(Some(&niche.id), REWRITE_TASK)?
             .filter(|s| !s.chain.is_empty())
             .unwrap_or_else(default_rewrite_settings);
+        let settings = LlmTaskSettings {
+            chain: effective_chain(&settings.chain),
+            ..settings
+        };
 
         for candidate in db.list_draft_candidates(&niche.id, per_niche)? {
             report.candidates += 1;
@@ -156,11 +163,39 @@ pub async fn run_drafting_once(
 fn default_rewrite_settings() -> LlmTaskSettings {
     LlmTaskSettings {
         task: REWRITE_TASK.to_string(),
-        chain: vec![(LlmProvider::Ollama, DEFAULT_OLLAMA_MODEL.to_string())],
+        chain: Vec::new(),
         temperature: 0.65,
         max_tokens: 2048,
         timeout_seconds: 30.0,
     }
+}
+
+/// Orders a provider chain so free-tier cloud providers always run first and local
+/// Ollama is only ever the last resort. Configured cloud entries keep their order; any of
+/// Groq, Gemini and Cloudflare that are missing are appended with default models, then
+/// the local Ollama entry (configured model, or the default) goes last.
+pub fn effective_chain(configured: &[(LlmProvider, String)]) -> Vec<(LlmProvider, String)> {
+    let mut chain: Vec<(LlmProvider, String)> = configured
+        .iter()
+        .filter(|(p, _)| *p != LlmProvider::Ollama)
+        .cloned()
+        .collect();
+    for (provider, model) in [
+        (LlmProvider::Groq, DEFAULT_GROQ_MODEL),
+        (LlmProvider::Gemini, DEFAULT_GEMINI_MODEL),
+        (LlmProvider::Cloudflare, DEFAULT_CLOUDFLARE_MODEL),
+    ] {
+        if !chain.iter().any(|(p, _)| *p == provider) {
+            chain.push((provider, model.to_string()));
+        }
+    }
+    let local_model = configured
+        .iter()
+        .find(|(p, _)| *p == LlmProvider::Ollama)
+        .map(|(_, m)| m.clone())
+        .unwrap_or_else(|| DEFAULT_OLLAMA_MODEL.to_string());
+    chain.push((LlmProvider::Ollama, local_model));
+    chain
 }
 
 /// Tries the provider chain for one article and returns the parsed draft, or the last
@@ -192,6 +227,7 @@ async fn draft_candidate(
     ];
 
     let mut last_error: Option<String> = None;
+    let mut cloud_attempts = 0usize;
     for (provider, model) in &settings.chain {
         let provider_accounts: Vec<ProviderAccount> = accounts
             .iter()
@@ -203,12 +239,17 @@ async fn draft_candidate(
             if account.provider == LlmProvider::Ollama {
                 timeout_secs = timeout_secs.max(MIN_OLLAMA_TIMEOUT_SECS);
             }
+            if account.provider != LlmProvider::Ollama {
+                cloud_attempts += 1;
+            }
             let request = ChatRequest {
                 model: model.clone(),
                 messages: messages.clone(),
                 temperature: settings.temperature,
                 max_tokens: settings.max_tokens,
-                json_mode: true,
+                // Cloudflare's OpenAI-compatible endpoint rejects `response_format` on
+                // some models; the reply parser tolerates prose around the JSON instead.
+                json_mode: account.provider != LlmProvider::Cloudflare,
                 timeout_secs,
             };
 
@@ -277,13 +318,18 @@ async fn draft_candidate(
         }
     }
 
-    Err(last_error.unwrap_or_else(|| {
-        let names: Vec<&str> = settings.chain.iter().map(|(p, _)| p.as_str()).collect();
-        format!(
-            "No ready AI account for providers [{}]. Start Ollama locally or add API keys.",
-            names.join(", ")
-        )
-    }))
+    let no_keys = "No Groq, Gemini or Cloudflare API keys are available. Add free-tier keys \
+                   and set SYNDICATE_MASTER_KEY so they can be decrypted";
+    Err(match (cloud_attempts, last_error) {
+        (0, Some(local_error)) => {
+            format!("{no_keys}. Local Ollama fallback also failed: {local_error}")
+        }
+        (0, None) => format!("{no_keys}."),
+        (_, Some(error)) => error,
+        (_, None) => {
+            "Every AI provider is cooling down after rate limits. Try again shortly.".to_string()
+        }
+    })
 }
 
 /// Draft fields extracted from an LLM's JSON reply.
@@ -402,6 +448,30 @@ mod tests {
         assert_eq!(parsed.social_hook, None);
         assert_eq!(parsed.engagement_question.as_deref(), Some("Applying?"));
         assert_eq!(parsed.hashtags, vec!["#Jobs", "Career"]);
+    }
+
+    #[test]
+    fn cloud_providers_run_first_and_local_ollama_last() {
+        let configured = vec![
+            (LlmProvider::Ollama, "qwen2.5".to_string()),
+            (LlmProvider::Gemini, "gemini-x".to_string()),
+            (LlmProvider::Groq, "groq-x".to_string()),
+        ];
+        let chain = effective_chain(&configured);
+        let providers: Vec<LlmProvider> = chain.iter().map(|(p, _)| *p).collect();
+        assert_eq!(
+            providers,
+            vec![
+                LlmProvider::Gemini,
+                LlmProvider::Groq,
+                LlmProvider::Cloudflare,
+                LlmProvider::Ollama
+            ]
+        );
+        assert_eq!(chain[0].1, "gemini-x");
+        assert_eq!(chain[2].1, DEFAULT_CLOUDFLARE_MODEL);
+        assert_eq!(chain[3].1, "qwen2.5");
+        assert_eq!(effective_chain(&[]).last().unwrap().1, DEFAULT_OLLAMA_MODEL);
     }
 
     #[test]
@@ -528,7 +598,7 @@ mod tests {
         )
         .unwrap();
 
-        // The seeded chain is groq -> gemini -> ollama; with no vault keys only Ollama runs.
+        // Cloud providers come first, but with no vault keys only the local fallback runs.
         let pool = AccountPool::new();
         let report = run_drafting_once(&db, &pool, None).await.unwrap();
         assert_eq!(report.candidates, 1, "{report:?}");
@@ -565,7 +635,12 @@ mod tests {
         assert_eq!(report.drafted, 0);
         assert_eq!(report.failed, 1);
         assert!(report.stopped_early);
-        assert!(report.last_error.unwrap().contains("unusable JSON"));
+        let error = report.last_error.unwrap();
+        assert!(error.contains("unusable JSON"), "{error}");
+        assert!(
+            error.starts_with("No Groq, Gemini or Cloudflare API keys"),
+            "{error}"
+        );
         // The article stays a candidate so the next run retries it.
         assert_eq!(db.list_draft_candidates(&niche.id, 10).unwrap().len(), 2);
     }
