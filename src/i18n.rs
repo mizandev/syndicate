@@ -73,7 +73,11 @@ pub struct NewsEdition {
 
 /// Countries Google News has an edition for in `lang`, as (code, English name).
 pub fn edition_countries(lang: &str) -> Vec<(&'static str, &'static str)> {
-    let base = lang.split(['-', '_']).next().unwrap_or(lang).to_ascii_lowercase();
+    let base = lang
+        .split(['-', '_'])
+        .next()
+        .unwrap_or(lang)
+        .to_ascii_lowercase();
     EDITIONS
         .iter()
         .filter(|(l, _)| *l == base)
@@ -109,30 +113,198 @@ pub fn country_name(code: &str) -> &'static str {
 
 /// (language, edition). The first edition listed for a language is its default.
 const EDITIONS: &[(&str, NewsEdition)] = &[
-    ("en", NewsEdition { hl: "en-US", gl: "US", ceid: "US:en" }),
-    ("en", NewsEdition { hl: "en-GB", gl: "GB", ceid: "GB:en" }),
-    ("en", NewsEdition { hl: "en-IN", gl: "IN", ceid: "IN:en" }),
-    ("en", NewsEdition { hl: "en-PK", gl: "PK", ceid: "PK:en" }),
-    ("en", NewsEdition { hl: "en-MY", gl: "MY", ceid: "MY:en" }),
-    ("en", NewsEdition { hl: "en-NG", gl: "NG", ceid: "NG:en" }),
-    ("bn", NewsEdition { hl: "bn", gl: "BD", ceid: "BD:bn" }),
-    ("bn", NewsEdition { hl: "bn", gl: "IN", ceid: "IN:bn" }),
-    ("hi", NewsEdition { hl: "hi", gl: "IN", ceid: "IN:hi" }),
-    ("mr", NewsEdition { hl: "mr", gl: "IN", ceid: "IN:mr" }),
-    ("ta", NewsEdition { hl: "ta", gl: "IN", ceid: "IN:ta" }),
-    ("ar", NewsEdition { hl: "ar", gl: "EG", ceid: "EG:ar" }),
-    ("ar", NewsEdition { hl: "ar", gl: "SA", ceid: "SA:ar" }),
-    ("ar", NewsEdition { hl: "ar", gl: "AE", ceid: "AE:ar" }),
-    ("es", NewsEdition { hl: "es", gl: "ES", ceid: "ES:es" }),
-    ("es", NewsEdition { hl: "es-419", gl: "MX", ceid: "MX:es-419" }),
-    ("fr", NewsEdition { hl: "fr", gl: "FR", ceid: "FR:fr" }),
-    ("pt", NewsEdition { hl: "pt-BR", gl: "BR", ceid: "BR:pt-419" }),
-    ("de", NewsEdition { hl: "de", gl: "DE", ceid: "DE:de" }),
-    ("it", NewsEdition { hl: "it", gl: "IT", ceid: "IT:it" }),
-    ("id", NewsEdition { hl: "id", gl: "ID", ceid: "ID:id" }),
-    ("ms", NewsEdition { hl: "ms-MY", gl: "MY", ceid: "MY:ms" }),
-    ("tr", NewsEdition { hl: "tr", gl: "TR", ceid: "TR:tr" }),
-    ("ru", NewsEdition { hl: "ru", gl: "RU", ceid: "RU:ru" }),
+    (
+        "en",
+        NewsEdition {
+            hl: "en-US",
+            gl: "US",
+            ceid: "US:en",
+        },
+    ),
+    (
+        "en",
+        NewsEdition {
+            hl: "en-GB",
+            gl: "GB",
+            ceid: "GB:en",
+        },
+    ),
+    (
+        "en",
+        NewsEdition {
+            hl: "en-IN",
+            gl: "IN",
+            ceid: "IN:en",
+        },
+    ),
+    (
+        "en",
+        NewsEdition {
+            hl: "en-PK",
+            gl: "PK",
+            ceid: "PK:en",
+        },
+    ),
+    (
+        "en",
+        NewsEdition {
+            hl: "en-MY",
+            gl: "MY",
+            ceid: "MY:en",
+        },
+    ),
+    (
+        "en",
+        NewsEdition {
+            hl: "en-NG",
+            gl: "NG",
+            ceid: "NG:en",
+        },
+    ),
+    (
+        "bn",
+        NewsEdition {
+            hl: "bn",
+            gl: "BD",
+            ceid: "BD:bn",
+        },
+    ),
+    (
+        "bn",
+        NewsEdition {
+            hl: "bn",
+            gl: "IN",
+            ceid: "IN:bn",
+        },
+    ),
+    (
+        "hi",
+        NewsEdition {
+            hl: "hi",
+            gl: "IN",
+            ceid: "IN:hi",
+        },
+    ),
+    (
+        "mr",
+        NewsEdition {
+            hl: "mr",
+            gl: "IN",
+            ceid: "IN:mr",
+        },
+    ),
+    (
+        "ta",
+        NewsEdition {
+            hl: "ta",
+            gl: "IN",
+            ceid: "IN:ta",
+        },
+    ),
+    (
+        "ar",
+        NewsEdition {
+            hl: "ar",
+            gl: "EG",
+            ceid: "EG:ar",
+        },
+    ),
+    (
+        "ar",
+        NewsEdition {
+            hl: "ar",
+            gl: "SA",
+            ceid: "SA:ar",
+        },
+    ),
+    (
+        "ar",
+        NewsEdition {
+            hl: "ar",
+            gl: "AE",
+            ceid: "AE:ar",
+        },
+    ),
+    (
+        "es",
+        NewsEdition {
+            hl: "es",
+            gl: "ES",
+            ceid: "ES:es",
+        },
+    ),
+    (
+        "es",
+        NewsEdition {
+            hl: "es-419",
+            gl: "MX",
+            ceid: "MX:es-419",
+        },
+    ),
+    (
+        "fr",
+        NewsEdition {
+            hl: "fr",
+            gl: "FR",
+            ceid: "FR:fr",
+        },
+    ),
+    (
+        "pt",
+        NewsEdition {
+            hl: "pt-BR",
+            gl: "BR",
+            ceid: "BR:pt-419",
+        },
+    ),
+    (
+        "de",
+        NewsEdition {
+            hl: "de",
+            gl: "DE",
+            ceid: "DE:de",
+        },
+    ),
+    (
+        "it",
+        NewsEdition {
+            hl: "it",
+            gl: "IT",
+            ceid: "IT:it",
+        },
+    ),
+    (
+        "id",
+        NewsEdition {
+            hl: "id",
+            gl: "ID",
+            ceid: "ID:id",
+        },
+    ),
+    (
+        "ms",
+        NewsEdition {
+            hl: "ms-MY",
+            gl: "MY",
+            ceid: "MY:ms",
+        },
+    ),
+    (
+        "tr",
+        NewsEdition {
+            hl: "tr",
+            gl: "TR",
+            ceid: "TR:tr",
+        },
+    ),
+    (
+        "ru",
+        NewsEdition {
+            hl: "ru",
+            gl: "RU",
+            ceid: "RU:ru",
+        },
+    ),
 ];
 
 /// Looks a language up by ISO code (`bn`, `en-US` and `EN` all work).
@@ -245,8 +417,14 @@ mod tests {
 
     #[test]
     fn detects_scripts() {
-        assert_eq!(scripts_in("Dhaka ঢাকা दिल्ली"), vec![Script::Bengali, Script::Devanagari]);
-        assert_eq!(scripts_in("اردو and தமிழ்"), vec![Script::Arabic, Script::Tamil]);
+        assert_eq!(
+            scripts_in("Dhaka ঢাকা दिल्ली"),
+            vec![Script::Bengali, Script::Devanagari]
+        );
+        assert_eq!(
+            scripts_in("اردو and தமிழ்"),
+            vec![Script::Arabic, Script::Tamil]
+        );
         assert!(scripts_in("Plain English").is_empty());
     }
 }

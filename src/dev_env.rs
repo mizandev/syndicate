@@ -39,7 +39,9 @@ pub fn import_secrets(db: &Database, master_key: &str) -> Vec<String> {
     if !cfg!(debug_assertions) {
         return imported;
     }
-    let account = std::env::var("SYNDICATE_CLOUDFLARE_ACCOUNT_ID").ok().filter(|v| !v.trim().is_empty());
+    let account = std::env::var("SYNDICATE_CLOUDFLARE_ACCOUNT_ID")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
     for (provider, var) in [
         (LlmProvider::Groq, "SYNDICATE_GROQ_API_KEY"),
         (LlmProvider::Gemini, "SYNDICATE_GEMINI_API_KEY"),
@@ -55,7 +57,11 @@ pub fn import_secrets(db: &Database, master_key: &str) -> Vec<String> {
         }
         for (ix, key) in values.iter().enumerate() {
             let ext = (provider == LlmProvider::Cloudflare)
-                .then(|| account.as_ref().map(|a| serde_json::json!({ "account_id": a.trim() })))
+                .then(|| {
+                    account
+                        .as_ref()
+                        .map(|a| serde_json::json!({ "account_id": a.trim() }))
+                })
                 .flatten();
             let label = format!("env-{}-{}", provider.as_str(), ix + 1);
             match db.save_ai_secret(provider, &label, key, master_key, ext.as_ref()) {
@@ -85,7 +91,10 @@ pub fn connect_facebook_token(
     if !cfg!(debug_assertions) {
         return;
     }
-    let Some(token) = std::env::var("SYNDICATE_FACEBOOK_TOKEN").ok().filter(|t| !t.trim().is_empty()) else {
+    let Some(token) = std::env::var("SYNDICATE_FACEBOOK_TOKEN")
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+    else {
         return;
     };
     if db.list_facebook_pages().is_ok_and(|p| !p.is_empty()) {

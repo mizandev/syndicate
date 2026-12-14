@@ -40,7 +40,8 @@ pub fn explorer_url(app_id: Option<&str>) -> String {
     format!("{base}?method=GET&path=me%2Faccounts")
 }
 
-static ACCESS_TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^EAA[A-Za-z0-9]{60,}$").unwrap());
+static ACCESS_TOKEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^EAA[A-Za-z0-9]{60,}$").unwrap());
 static APP_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{14,17}$").unwrap());
 static APP_SECRET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{32}$").unwrap());
 
@@ -63,7 +64,10 @@ pub async fn exchange_long_lived(
     user_token: &str,
 ) -> Result<String> {
     let resp = client
-        .get(format!("{}/oauth/access_token", super::graph_root(graph_version)))
+        .get(format!(
+            "{}/oauth/access_token",
+            super::graph_root(graph_version)
+        ))
         .timeout(Duration::from_secs(20))
         .query(&[
             ("grant_type", "fb_exchange_token"),
@@ -95,11 +99,19 @@ pub struct ManagedPage {
 
 /// Lists the Pages a user token can post to. Errors for a Page token, which has no
 /// `accounts` edge.
-pub async fn managed_pages(client: &Client, graph_version: &str, user_token: &str) -> Result<Vec<ManagedPage>> {
+pub async fn managed_pages(
+    client: &Client,
+    graph_version: &str,
+    user_token: &str,
+) -> Result<Vec<ManagedPage>> {
     let resp = client
         .get(format!("{}/me/accounts", super::graph_root(graph_version)))
         .timeout(Duration::from_secs(20))
-        .query(&[("fields", "id,name,access_token"), ("limit", "100"), ("access_token", user_token)])
+        .query(&[
+            ("fields", "id,name,access_token"),
+            ("limit", "100"),
+            ("access_token", user_token),
+        ])
         .send()
         .await
         .context("failed to reach Facebook")?;
@@ -161,16 +173,34 @@ pub async fn connect_token(
         let mut names = Vec::new();
         for page in pages {
             let envelope = crate::crypto::encrypt_envelope(&page.token, &master_key)?;
-            db.save_facebook_page(&page.id, &page.name, &envelope, niche_id.as_deref(), &version)?;
+            db.save_facebook_page(
+                &page.id,
+                &page.name,
+                &envelope,
+                niche_id.as_deref(),
+                &version,
+            )?;
             names.push(page.name);
         }
-        return Ok(Connected { pages: names, long_lived });
+        return Ok(Connected {
+            pages: names,
+            long_lived,
+        });
     }
 
     let identity = super::fetch_page_identity(&client, &version, &token).await?;
     let envelope = crate::crypto::encrypt_envelope(&token, &master_key)?;
-    db.save_facebook_page(&identity.id, &identity.name, &envelope, niche_id.as_deref(), &version)?;
-    Ok(Connected { pages: vec![identity.name], long_lived: false })
+    db.save_facebook_page(
+        &identity.id,
+        &identity.name,
+        &envelope,
+        niche_id.as_deref(),
+        &version,
+    )?;
+    Ok(Connected {
+        pages: vec![identity.name],
+        long_lived: false,
+    })
 }
 
 /// Checks a Meta app's ID and secret with an app access token call.
@@ -178,7 +208,10 @@ pub async fn verify_app(graph_version: &str, app_id: &str, app_secret: &str) -> 
     let resp = Client::new()
         .get(format!("{}/{app_id}", super::graph_root(graph_version)))
         .timeout(Duration::from_secs(20))
-        .query(&[("fields", "name"), ("access_token", &format!("{app_id}|{app_secret}"))])
+        .query(&[
+            ("fields", "name"),
+            ("access_token", &format!("{app_id}|{app_secret}")),
+        ])
         .send()
         .await
         .context("failed to reach Facebook")?;

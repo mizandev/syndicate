@@ -21,12 +21,20 @@ use crate::domain::LlmProvider;
 /// Emitted after a key is checked and saved.
 pub struct KeySaved;
 
-const PROVIDERS: [LlmProvider; 3] = [LlmProvider::Groq, LlmProvider::Gemini, LlmProvider::Cloudflare];
+const PROVIDERS: [LlmProvider; 3] = [
+    LlmProvider::Groq,
+    LlmProvider::Gemini,
+    LlmProvider::Cloudflare,
+];
 const WAIT: Duration = Duration::from_secs(600);
 
 enum Stage {
     Idle,
-    Waiting { provider: LlmProvider, since: Instant, ignore: Option<String> },
+    Waiting {
+        provider: LlmProvider,
+        since: Instant,
+        ignore: Option<String>,
+    },
     Checking(LlmProvider),
 }
 
@@ -51,20 +59,39 @@ fn name(provider: LlmProvider) -> &'static str {
 }
 
 impl KeySetup {
-    pub fn new(db: Arc<Database>, master_key: Arc<String>, runtime: tokio::runtime::Handle) -> Self {
-        Self { db, master_key, runtime, stage: Stage::Idle, note: None, _poll: None }
+    pub fn new(
+        db: Arc<Database>,
+        master_key: Arc<String>,
+        runtime: tokio::runtime::Handle,
+    ) -> Self {
+        Self {
+            db,
+            master_key,
+            runtime,
+            stage: Stage::Idle,
+            note: None,
+            _poll: None,
+        }
     }
 
     fn start(&mut self, provider: LlmProvider, cx: &mut Context<Self>) {
-        let Some(url) = key_check::key_page(provider) else { return };
+        let Some(url) = key_check::key_page(provider) else {
+            return;
+        };
         // Whatever was copied before the click is not the new key.
         let ignore = cx.read_from_clipboard().and_then(|c| c.text());
-        self.stage = Stage::Waiting { provider, since: Instant::now(), ignore };
+        self.stage = Stage::Waiting {
+            provider,
+            since: Instant::now(),
+            ignore,
+        };
         self.note = None;
         cx.open_url(url);
         self._poll = Some(cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(800)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(800))
+                    .await;
                 let keep_going = this
                     .update(cx, |this, cx| this.poll_clipboard(cx))
                     .unwrap_or(false);
@@ -78,19 +105,32 @@ impl KeySetup {
 
     /// Returns false once waiting is over.
     fn poll_clipboard(&mut self, cx: &mut Context<Self>) -> bool {
-        let Stage::Waiting { provider, since, ignore } = &self.stage else { return false };
+        let Stage::Waiting {
+            provider,
+            since,
+            ignore,
+        } = &self.stage
+        else {
+            return false;
+        };
         let provider = *provider;
         if since.elapsed() > WAIT {
             self.stage = Stage::Idle;
-            self.note = Some("Stopped waiting for a key. Click the button again when you are ready.".into());
+            self.note = Some(
+                "Stopped waiting for a key. Click the button again when you are ready.".into(),
+            );
             cx.notify();
             return false;
         }
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return true };
+        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+            return true;
+        };
         if ignore.as_deref() == Some(text.as_str()) {
             return true;
         }
-        let Some(key) = key_check::find_key(provider, &text) else { return true };
+        let Some(key) = key_check::find_key(provider, &text) else {
+            return true;
+        };
         self.check_and_save(provider, key, cx);
         false
     }
@@ -169,7 +209,9 @@ impl Render for KeySetup {
                 Stage::Waiting { provider: p, .. } if *p == provider => {
                     Some("Waiting: copy the new key in your browser and it is picked up here.")
                 }
-                Stage::Checking(p) if *p == provider => Some("Checking the key with the provider..."),
+                Stage::Checking(p) if *p == provider => {
+                    Some("Checking the key with the provider...")
+                }
                 _ => None,
             };
             v_flex()
@@ -179,7 +221,11 @@ impl Render for KeySetup {
                 .p_3()
                 .rounded(cx.theme().radius)
                 .border_1()
-                .border_color(if active { cx.theme().primary } else { cx.theme().border })
+                .border_color(if active {
+                    cx.theme().primary
+                } else {
+                    cx.theme().border
+                })
                 .child(div().font_semibold().child(name(provider)))
                 .child(
                     div()

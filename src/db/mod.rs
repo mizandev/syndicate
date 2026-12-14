@@ -4,13 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use rusqlite::{OptionalExtension, Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::domain::{
-    AiKeySummary, AiSecretRecord, ApiUsageRecord, CanonicalArticle, DraftCandidate, DraftStatus, FacebookPage,
-    IngestionSource, LlmProvider, LlmTaskSettings, NewDraft, Niche, NicheBranding, NicheDraft,
-    NicheSearchTerm,
-    LiveSourceSync, OverviewMetrics, PostMode, SourceRef,
+    AiKeySummary, AiSecretRecord, ApiUsageRecord, CanonicalArticle, DraftCandidate, DraftStatus,
+    FacebookPage, IngestionSource, LiveSourceSync, LlmProvider, LlmTaskSettings, NewDraft, Niche,
+    NicheBranding, NicheDraft, NicheSearchTerm, OverviewMetrics, PostMode, SourceRef,
 };
 
 const INIT_SQL: &str = include_str!("../../migrations/0001_init.sql");
@@ -25,10 +24,22 @@ const VERSIONED_MIGRATIONS: &[(&str, &str)] = &[
     ("0004_item_niches_and_drafting", ITEM_NICHES_SQL),
     ("0005_cloud_first_provider_chain", CLOUD_FIRST_SQL),
     ("0006_fuzzy_dedupe", FUZZY_DEDUPE_SQL),
-    ("0007_language_bridge", include_str!("../../migrations/0007_language_bridge.sql")),
-    ("0008_live_source_sync", include_str!("../../migrations/0008_live_source_sync.sql")),
-    ("0009_scheduler", include_str!("../../migrations/0009_scheduler.sql")),
-    ("0010_fetch_languages", include_str!("../../migrations/0010_fetch_languages.sql")),
+    (
+        "0007_language_bridge",
+        include_str!("../../migrations/0007_language_bridge.sql"),
+    ),
+    (
+        "0008_live_source_sync",
+        include_str!("../../migrations/0008_live_source_sync.sql"),
+    ),
+    (
+        "0009_scheduler",
+        include_str!("../../migrations/0009_scheduler.sql"),
+    ),
+    (
+        "0010_fetch_languages",
+        include_str!("../../migrations/0010_fetch_languages.sql"),
+    ),
 ];
 
 /// Thread-safe handle to Syndicate's local SQLite database.
@@ -40,7 +51,10 @@ pub struct Database {
 /// SHA-256 of an article URL, as stored in `canonical_items.url_hash`.
 pub fn url_hash(url: &str) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(url.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(url.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 impl Database {
@@ -257,10 +271,18 @@ impl Database {
                 is_active=excluded.is_active, target_country=excluded.target_country,
                 fetch_languages=excluded.fetch_languages, updated_at=datetime('now')",
             params![
-                niche.id, niche.name, niche.slug, niche.description,
-                serde_json::to_string(&niche.topic_keywords)?, niche.target_language, niche.tone_style,
-                serde_json::to_string(&niche.default_hashtags)?, niche.max_hashtags as i64,
-                niche.source_attribution_label, niche.first_comment_sources as i64, niche.is_active as i64,
+                niche.id,
+                niche.name,
+                niche.slug,
+                niche.description,
+                serde_json::to_string(&niche.topic_keywords)?,
+                niche.target_language,
+                niche.tone_style,
+                serde_json::to_string(&niche.default_hashtags)?,
+                niche.max_hashtags as i64,
+                niche.source_attribution_label,
+                niche.first_comment_sources as i64,
+                niche.is_active as i64,
                 niche.target_country.trim().to_uppercase(),
                 serde_json::to_string(&niche.fetch_languages)?
             ],
@@ -465,7 +487,10 @@ impl Database {
     }
 
     /// The saved article with this URL hash: (id, fetch tier, already has full text).
-    pub fn canonical_item_by_hash(&self, url_hash: &str) -> Result<Option<(i64, Option<String>, bool)>> {
+    pub fn canonical_item_by_hash(
+        &self,
+        url_hash: &str,
+    ) -> Result<Option<(i64, Option<String>, bool)>> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         conn.query_row(
             "SELECT id, fetch_tier, status IN ('enriched', 'routed', 'archived')
@@ -479,9 +504,13 @@ impl Database {
 
     pub fn canonical_item_hash(&self, id: i64) -> Result<Option<String>> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
-        conn.query_row("SELECT url_hash FROM canonical_items WHERE id = ?1", [id], |row| row.get(0))
-            .optional()
-            .map_err(Into::into)
+        conn.query_row(
+            "SELECT url_hash FROM canonical_items WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(Into::into)
     }
 
     /// URL and feed date of a saved article.
@@ -677,7 +706,11 @@ impl Database {
 
     /// Lists articles linked to `niche_id` that have usable text and no draft for that
     /// niche yet, oldest first so the queue drains in discovery order.
-    pub fn list_draft_candidates(&self, niche_id: &str, limit: usize) -> Result<Vec<DraftCandidate>> {
+    pub fn list_draft_candidates(
+        &self,
+        niche_id: &str,
+        limit: usize,
+    ) -> Result<Vec<DraftCandidate>> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         let mut stmt = conn.prepare(
             "SELECT c.id, l.niche_id, c.url_origin, c.source_name, c.title_clean, c.full_content
@@ -693,29 +726,36 @@ impl Database {
              ORDER BY c.created_at ASC, c.id ASC
              LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![niche_id, limit.min(i64::MAX as usize) as i64], |row| {
-            let raw: String = row.get(5)?;
-            let content = if (raw.contains('<') && raw.contains('>')) || raw.contains("&lt;") {
-                crate::parser::rss::summary_to_plain_text(&raw)
-            } else {
-                raw
-            };
-            Ok(DraftCandidate {
-                canonical_item_id: row.get(0)?,
-                niche_id: row.get(1)?,
-                url: row.get(2)?,
-                source_name: row.get(3)?,
-                title: row.get(4)?,
-                content,
-            })
-        })?;
+        let rows = stmt.query_map(
+            params![niche_id, limit.min(i64::MAX as usize) as i64],
+            |row| {
+                let raw: String = row.get(5)?;
+                let content = if (raw.contains('<') && raw.contains('>')) || raw.contains("&lt;") {
+                    crate::parser::rss::summary_to_plain_text(&raw)
+                } else {
+                    raw
+                };
+                Ok(DraftCandidate {
+                    canonical_item_id: row.get(0)?,
+                    niche_id: row.get(1)?,
+                    url: row.get(2)?,
+                    source_name: row.get(3)?,
+                    title: row.get(4)?,
+                    content,
+                })
+            },
+        )?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(Into::into)
     }
 
     /// Loads the provider chain for an LLM task, preferring a niche-specific override
     /// over the global default.
-    pub fn llm_task_settings(&self, niche_id: Option<&str>, task: &str) -> Result<Option<LlmTaskSettings>> {
+    pub fn llm_task_settings(
+        &self,
+        niche_id: Option<&str>,
+        task: &str,
+    ) -> Result<Option<LlmTaskSettings>> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         let mut stmt = conn.prepare(
             "SELECT primary_provider, primary_model, fallback_provider, fallback_model,
@@ -736,7 +776,10 @@ impl Database {
             if let (Some(provider), Some(model)) = (provider, model)
                 && !model.trim().is_empty()
             {
-                chain.push((LlmProvider::from_str_lossy(&provider), model.trim().to_string()));
+                chain.push((
+                    LlmProvider::from_str_lossy(&provider),
+                    model.trim().to_string(),
+                ));
             }
         }
         Ok(Some(LlmTaskSettings {
@@ -801,7 +844,9 @@ impl Database {
                 usage.status,
                 usage.total_tokens as i64,
                 usage.latency_ms.min(i64::MAX as u64) as i64,
-                usage.error_msg.map(|e| e.chars().take(1000).collect::<String>()),
+                usage
+                    .error_msg
+                    .map(|e| e.chars().take(1000).collect::<String>()),
             ],
         )?;
         Ok(())
@@ -850,22 +895,38 @@ impl Database {
         conn.execute(
             "INSERT INTO system_secrets (provider, secret_name, envelope_data, ext_data)
              VALUES (?1, ?2, ?3, ?4)",
-            params![provider.as_str(), secret_name.trim(), envelope, ext.to_string()],
+            params![
+                provider.as_str(),
+                secret_name.trim(),
+                envelope,
+                ext.to_string()
+            ],
         )?;
         Ok(conn.last_insert_rowid())
     }
 
     /// Stores the person's own Meta app (ID in the clear, secret encrypted), replacing any
     /// earlier one. It is only used to extend Facebook tokens.
-    pub fn save_facebook_app(&self, app_id: &str, app_secret: &str, master_key: &str) -> Result<()> {
-        anyhow::ensure!(!app_id.trim().is_empty() && !app_secret.trim().is_empty(), "App ID and secret are both needed");
+    pub fn save_facebook_app(
+        &self,
+        app_id: &str,
+        app_secret: &str,
+        master_key: &str,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            !app_id.trim().is_empty() && !app_secret.trim().is_empty(),
+            "App ID and secret are both needed"
+        );
         let envelope = crate::crypto::encrypt_envelope(app_secret.trim(), master_key)?;
         let ext = serde_json::json!({
             "app_id": app_id.trim(),
             "masked_id": crate::crypto::mask_credential(app_secret),
         });
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
-        conn.execute("DELETE FROM system_secrets WHERE provider = 'facebook_app'", [])?;
+        conn.execute(
+            "DELETE FROM system_secrets WHERE provider = 'facebook_app'",
+            [],
+        )?;
         conn.execute(
             "INSERT INTO system_secrets (provider, secret_name, envelope_data, ext_data)
              VALUES ('facebook_app', 'meta-app', ?1, ?2)",
@@ -901,12 +962,19 @@ impl Database {
             )
             .optional()?
         };
-        let Some((envelope, ext)) = row else { return Ok(None) };
+        let Some((envelope, ext)) = row else {
+            return Ok(None);
+        };
         let app_id = ext
             .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
             .and_then(|v| v["app_id"].as_str().map(str::to_string));
-        let Some(app_id) = app_id else { return Ok(None) };
-        Ok(Some((app_id, crate::crypto::decrypt_envelope(&envelope, master_key)?)))
+        let Some(app_id) = app_id else {
+            return Ok(None);
+        };
+        Ok(Some((
+            app_id,
+            crate::crypto::decrypt_envelope(&envelope, master_key)?,
+        )))
     }
 
     /// Lists every stored AI key for the AI Providers screen, without decrypting anything.
@@ -943,7 +1011,11 @@ impl Database {
 
     /// Pauses or resumes an AI key without deleting it.
     /// Removes a provider's keys whose label starts with `prefix` (the `.env` copies).
-    pub fn delete_ai_secrets_with_prefix(&self, provider: LlmProvider, prefix: &str) -> Result<usize> {
+    pub fn delete_ai_secrets_with_prefix(
+        &self,
+        provider: LlmProvider,
+        prefix: &str,
+    ) -> Result<usize> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         Ok(conn.execute(
             "DELETE FROM system_secrets WHERE provider = ?1 AND substr(secret_name, 1, length(?2)) = ?2",
@@ -1007,9 +1079,10 @@ impl Database {
              ORDER BY c.created_at DESC
              LIMIT 1000",
         )?;
-        let rows = stmt.query_map(params![niche_id, window_hours.max(1), exclude_hash], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
+        let rows = stmt.query_map(
+            params![niche_id, window_hours.max(1), exclude_hash],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(Into::into)
     }
@@ -1170,10 +1243,20 @@ impl Database {
                  third_grid_text_color=excluded.third_grid_text_color,
                  font_path=excluded.font_path, updated_at=datetime('now')",
             params![
-                b.niche_id, b.post_mode.as_str(), b.brand_text, b.logo_path, b.aspect_ratio,
-                b.title_color, b.title_font_base_px as i64, b.branding_color,
-                b.second_grid_bg_color, b.second_grid_text_color, b.divider_color,
-                b.third_grid_bg_color, b.third_grid_text_color, b.font_path
+                b.niche_id,
+                b.post_mode.as_str(),
+                b.brand_text,
+                b.logo_path,
+                b.aspect_ratio,
+                b.title_color,
+                b.title_font_base_px as i64,
+                b.branding_color,
+                b.second_grid_bg_color,
+                b.second_grid_text_color,
+                b.divider_color,
+                b.third_grid_bg_color,
+                b.third_grid_text_color,
+                b.font_path
             ],
         )?;
         Ok(())
@@ -1202,7 +1285,14 @@ impl Database {
                 last_validated_at = datetime('now'),
                 validation_status = 'valid',
                 is_active = 1",
-            params![id, niche_id, page_id, page_name, graph_api_version, token_envelope],
+            params![
+                id,
+                niche_id,
+                page_id,
+                page_name,
+                graph_api_version,
+                token_envelope
+            ],
         )?;
         Ok(id)
     }
@@ -1386,14 +1476,24 @@ impl Database {
             "UPDATE delivery_logs SET sources_sent = ?2,
                  caption_sent = CASE WHEN ?4 THEN ?3 ELSE caption_sent END
              WHERE id = ?1",
-            params![delivery_log_id, sources_now as i64, new_text, edited_caption],
+            params![
+                delivery_log_id,
+                sources_now as i64,
+                new_text,
+                edited_caption
+            ],
         )?;
         tx.commit()?;
         Ok(())
     }
 
     /// Stops further live edits of a post Facebook no longer has, and notes why.
-    pub fn mark_live_post_gone(&self, delivery_log_id: i64, draft_id: i64, reason: &str) -> Result<()> {
+    pub fn mark_live_post_gone(
+        &self,
+        delivery_log_id: i64,
+        draft_id: i64,
+        reason: &str,
+    ) -> Result<()> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         conn.execute(
             "UPDATE delivery_logs SET sources_sent = 1000000, error_message = ?2 WHERE id = ?1",
@@ -1477,19 +1577,38 @@ mod tests {
     fn env_key_copies_are_replaced_and_facebook_app_round_trips() {
         let db = Database::open_in_memory().expect("open memory db");
         let mk = "test-master-key-test-master-key-1";
-        db.save_ai_secret(LlmProvider::Groq, "env-groq-1", "gsk_old", mk, None).unwrap();
-        db.save_ai_secret(LlmProvider::Groq, "personal", "gsk_mine", mk, None).unwrap();
-        assert_eq!(db.delete_ai_secrets_with_prefix(LlmProvider::Groq, "env-").unwrap(), 1);
-        let left: Vec<_> = db.list_ai_key_summaries().unwrap().into_iter().map(|k| k.secret_name).collect();
+        db.save_ai_secret(LlmProvider::Groq, "env-groq-1", "gsk_old", mk, None)
+            .unwrap();
+        db.save_ai_secret(LlmProvider::Groq, "personal", "gsk_mine", mk, None)
+            .unwrap();
+        assert_eq!(
+            db.delete_ai_secrets_with_prefix(LlmProvider::Groq, "env-")
+                .unwrap(),
+            1
+        );
+        let left: Vec<_> = db
+            .list_ai_key_summaries()
+            .unwrap()
+            .into_iter()
+            .map(|k| k.secret_name)
+            .collect();
         assert_eq!(left, vec!["personal".to_string()]);
 
         assert_eq!(db.facebook_app(mk).unwrap(), None);
-        db.save_facebook_app("1234567890123456", "0123456789abcdef0123456789abcdef", mk).unwrap();
-        db.save_facebook_app("6543210987654321", "fedcba9876543210fedcba9876543210", mk).unwrap();
-        assert_eq!(db.facebook_app_id().unwrap().as_deref(), Some("6543210987654321"));
+        db.save_facebook_app("1234567890123456", "0123456789abcdef0123456789abcdef", mk)
+            .unwrap();
+        db.save_facebook_app("6543210987654321", "fedcba9876543210fedcba9876543210", mk)
+            .unwrap();
+        assert_eq!(
+            db.facebook_app_id().unwrap().as_deref(),
+            Some("6543210987654321")
+        );
         assert_eq!(
             db.facebook_app(mk).unwrap(),
-            Some(("6543210987654321".to_string(), "fedcba9876543210fedcba9876543210".to_string()))
+            Some((
+                "6543210987654321".to_string(),
+                "fedcba9876543210fedcba9876543210".to_string()
+            ))
         );
         // The Meta app is not an AI key.
         assert_eq!(db.list_ai_key_summaries().unwrap().len(), 1);
@@ -1544,11 +1663,18 @@ mod tests {
                 .unwrap();
             assert_eq!(rewrites, 1);
         }
-        let settings = db.llm_task_settings(Some("niche-tech-ai"), "rewrite").unwrap().unwrap();
+        let settings = db
+            .llm_task_settings(Some("niche-tech-ai"), "rewrite")
+            .unwrap()
+            .unwrap();
         let providers: Vec<LlmProvider> = settings.chain.iter().map(|(p, _)| *p).collect();
         assert_eq!(
             providers,
-            vec![LlmProvider::Groq, LlmProvider::Gemini, LlmProvider::Cloudflare]
+            vec![
+                LlmProvider::Groq,
+                LlmProvider::Gemini,
+                LlmProvider::Cloudflare
+            ]
         );
     }
 
@@ -1557,13 +1683,27 @@ mod tests {
         let db = Database::open_in_memory().expect("open memory db");
         let niche_id = db.list_niches().unwrap()[0].id.clone();
         db.save_canonical_item(
-            "https://example.com/x", "hash-x", "Src", "T", "T", Some("<p>Body &amp; more</p>"),
-            None, None, None, "enriched",
+            "https://example.com/x",
+            "hash-x",
+            "Src",
+            "T",
+            "T",
+            Some("<p>Body &amp; more</p>"),
+            None,
+            None,
+            None,
+            "enriched",
         )
         .unwrap();
         assert!(db.list_draft_candidates(&niche_id, 10).unwrap().is_empty());
-        assert!(db.link_item_to_niche("hash-x", &niche_id, "google_news").unwrap());
-        assert!(!db.link_item_to_niche("hash-x", &niche_id, "google_news").unwrap());
+        assert!(
+            db.link_item_to_niche("hash-x", &niche_id, "google_news")
+                .unwrap()
+        );
+        assert!(
+            !db.link_item_to_niche("hash-x", &niche_id, "google_news")
+                .unwrap()
+        );
         let candidates = db.list_draft_candidates(&niche_id, 10).unwrap();
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].content, "Body & more");
@@ -1581,7 +1721,10 @@ mod tests {
         assert!(db.insert_draft(&draft).unwrap().is_none());
         assert!(db.list_draft_candidates(&niche_id, 10).unwrap().is_empty());
         assert_eq!(db.list_canonical_articles(10).unwrap()[0].status, "routed");
-        assert_eq!(db.list_drafts(None, 10).unwrap()[0].post_mode, PostMode::BrandedCard);
+        assert_eq!(
+            db.list_drafts(None, 10).unwrap()[0].post_mode,
+            PostMode::BrandedCard
+        );
     }
 
     #[test]
@@ -1589,12 +1732,34 @@ mod tests {
         let db = Database::open_in_memory().expect("open memory db");
         let niche_id = db.list_niches().unwrap()[0].id.clone();
         for (url, hash, src, title) in [
-            ("https://a.example/1", "h1", "Daily Star", "Govt announces teacher posts"),
-            ("https://b.example/2", "h2", "Prothom Alo", "Teacher posts announced by govt"),
+            (
+                "https://a.example/1",
+                "h1",
+                "Daily Star",
+                "Govt announces teacher posts",
+            ),
+            (
+                "https://b.example/2",
+                "h2",
+                "Prothom Alo",
+                "Teacher posts announced by govt",
+            ),
         ] {
-            db.save_canonical_item(url, hash, src, title, title, Some("Body"), None, None, None, "enriched")
+            db.save_canonical_item(
+                url,
+                hash,
+                src,
+                title,
+                title,
+                Some("Body"),
+                None,
+                None,
+                None,
+                "enriched",
+            )
+            .unwrap();
+            db.link_item_to_niche(hash, &niche_id, "google_news")
                 .unwrap();
-            db.link_item_to_niche(hash, &niche_id, "google_news").unwrap();
         }
         let recent = db.recent_story_titles(&niche_id, 72, "h2").unwrap();
         assert_eq!(recent.len(), 1);
@@ -1612,9 +1777,16 @@ mod tests {
             .conn
             .lock()
             .unwrap()
-            .query_row("SELECT child_ids FROM canonical_items WHERE id=?1", [parent_id], |r| r.get(0))
+            .query_row(
+                "SELECT child_ids FROM canonical_items WHERE id=?1",
+                [parent_id],
+                |r| r.get(0),
+            )
             .unwrap();
-        assert_eq!(serde_json::from_str::<Vec<i64>>(&child_ids).unwrap().len(), 1);
+        assert_eq!(
+            serde_json::from_str::<Vec<i64>>(&child_ids).unwrap().len(),
+            1
+        );
 
         db.insert_draft(&NewDraft {
             canonical_item_id: parent_id,
@@ -1629,7 +1801,10 @@ mod tests {
         let drafts = db.list_drafts(None, 10).unwrap();
         assert_eq!(
             drafts[0].other_sources,
-            vec![SourceRef { name: "Prothom Alo".into(), url: "https://b.example/2".into() }]
+            vec![SourceRef {
+                name: "Prothom Alo".into(),
+                url: "https://b.example/2".into()
+            }]
         );
     }
 

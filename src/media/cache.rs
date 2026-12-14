@@ -67,7 +67,11 @@ fn extension(bytes: &[u8]) -> Option<&'static str> {
 }
 
 /// Fetches `url` into the cache (once) and returns the local file.
-pub async fn fetch_article_image(client: &reqwest::Client, data_dir: &Path, url: &str) -> Result<PathBuf> {
+pub async fn fetch_article_image(
+    client: &reqwest::Client,
+    data_dir: &Path,
+    url: &str,
+) -> Result<PathBuf> {
     if let Some(path) = cached_article_image(data_dir, url) {
         return Ok(path);
     }
@@ -112,7 +116,10 @@ mod tests {
     #[test]
     fn same_url_same_file() {
         let dir = std::env::temp_dir();
-        assert_eq!(super::cached_article_image(&dir, "https://x.invalid/a.jpg"), None);
+        assert_eq!(
+            super::cached_article_image(&dir, "https://x.invalid/a.jpg"),
+            None
+        );
         assert_eq!(super::stem("a"), super::stem("a"));
         assert_ne!(super::stem("a"), super::stem("b"));
     }

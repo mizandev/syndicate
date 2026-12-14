@@ -33,11 +33,13 @@ pub fn key_steps(provider: LlmProvider) -> &'static str {
 }
 
 static GROQ: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bgsk_[A-Za-z0-9]{40,64}\b").unwrap());
-static GEMINI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bAIza[0-9A-Za-z_\-]{35}\b").unwrap());
+static GEMINI: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bAIza[0-9A-Za-z_\-]{35}\b").unwrap());
 /// Current Cloudflare tokens are `cfut_` (user) or `cfat_` (account) plus 40 characters and
 /// a checksum; older ones are 40 bare characters.
-static CLOUDFLARE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bcf(?:ut|at)_[A-Za-z0-9]{40,60}\b|^[A-Za-z0-9_\-]{40}$").unwrap());
+static CLOUDFLARE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bcf(?:ut|at)_[A-Za-z0-9]{40,60}\b|^[A-Za-z0-9_\-]{40}$").unwrap()
+});
 
 /// Finds a key for `provider` in copied text.
 pub fn find_key(provider: LlmProvider, text: &str) -> Option<String> {
@@ -62,7 +64,9 @@ pub struct VerifiedKey {
 
 /// Makes one free, read-only call with the key to prove it works.
 pub async fn verify(provider: LlmProvider, key: &str) -> Result<VerifiedKey> {
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build()?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()?;
     match provider {
         LlmProvider::Groq => {
             let r = client
@@ -71,9 +75,15 @@ pub async fn verify(provider: LlmProvider, key: &str) -> Result<VerifiedKey> {
                 .send()
                 .await?;
             if !r.status().is_success() {
-                bail!("Groq did not accept this key (HTTP {}).", r.status().as_u16());
+                bail!(
+                    "Groq did not accept this key (HTTP {}).",
+                    r.status().as_u16()
+                );
             }
-            Ok(VerifiedKey { account_id: None, account_name: None })
+            Ok(VerifiedKey {
+                account_id: None,
+                account_name: None,
+            })
         }
         LlmProvider::Gemini => {
             let r = client
@@ -82,9 +92,15 @@ pub async fn verify(provider: LlmProvider, key: &str) -> Result<VerifiedKey> {
                 .send()
                 .await?;
             if !r.status().is_success() {
-                bail!("Google did not accept this key (HTTP {}).", r.status().as_u16());
+                bail!(
+                    "Google did not accept this key (HTTP {}).",
+                    r.status().as_u16()
+                );
             }
-            Ok(VerifiedKey { account_id: None, account_name: None })
+            Ok(VerifiedKey {
+                account_id: None,
+                account_name: None,
+            })
         }
         LlmProvider::Cloudflare => {
             let r = client
@@ -95,12 +111,21 @@ pub async fn verify(provider: LlmProvider, key: &str) -> Result<VerifiedKey> {
             let status = r.status();
             let body: serde_json::Value = r.json().await.unwrap_or_default();
             if !status.is_success() || body["success"] != serde_json::Value::Bool(true) {
-                bail!("Cloudflare did not accept this token (HTTP {}).", status.as_u16());
+                bail!(
+                    "Cloudflare did not accept this token (HTTP {}).",
+                    status.as_u16()
+                );
             }
             let first = body["result"].as_array().and_then(|a| a.first()).cloned();
             Ok(VerifiedKey {
-                account_id: first.as_ref().and_then(|a| a["id"].as_str()).map(str::to_string),
-                account_name: first.as_ref().and_then(|a| a["name"].as_str()).map(str::to_string),
+                account_id: first
+                    .as_ref()
+                    .and_then(|a| a["id"].as_str())
+                    .map(str::to_string),
+                account_name: first
+                    .as_ref()
+                    .and_then(|a| a["name"].as_str())
+                    .map(str::to_string),
             })
         }
         _ => bail!("This provider is set up by hand."),
@@ -114,12 +139,18 @@ mod tests {
     #[test]
     fn recognises_keys_only_for_their_provider() {
         let groq = format!("gsk_{}", "a1B2".repeat(13));
-        assert_eq!(find_key(LlmProvider::Groq, &format!("  {groq}\n")), Some(groq.clone()));
+        assert_eq!(
+            find_key(LlmProvider::Groq, &format!("  {groq}\n")),
+            Some(groq.clone())
+        );
         assert_eq!(find_key(LlmProvider::Gemini, &groq), None);
         let gemini = format!("AIza{}", "Sy-_0".repeat(7));
         assert_eq!(find_key(LlmProvider::Gemini, &gemini), Some(gemini));
         let cf = format!("cfut_{}", "Ab1".repeat(16));
         assert_eq!(find_key(LlmProvider::Cloudflare, &cf), Some(cf));
-        assert_eq!(find_key(LlmProvider::Cloudflare, "just some copied sentence"), None);
+        assert_eq!(
+            find_key(LlmProvider::Cloudflare, "just some copied sentence"),
+            None
+        );
     }
 }

@@ -47,7 +47,11 @@ impl EventEmitter<FacebookChanged> for FacebookSetup {}
 const WAIT: Duration = Duration::from_secs(900);
 
 impl FacebookSetup {
-    pub fn new(db: Arc<Database>, master_key: Arc<String>, runtime: tokio::runtime::Handle) -> Self {
+    pub fn new(
+        db: Arc<Database>,
+        master_key: Arc<String>,
+        runtime: tokio::runtime::Handle,
+    ) -> Self {
         let app_id = db.facebook_app_id().ok().flatten();
         Self {
             db,
@@ -74,7 +78,9 @@ impl FacebookSetup {
         cx.open_url(&url);
         self._poll = Some(cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(800)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(800))
+                    .await;
                 if !this.update(cx, |this, cx| this.poll(cx)).unwrap_or(false) {
                     break;
                 }
@@ -96,11 +102,15 @@ impl FacebookSetup {
         }
         if self.since.elapsed() > WAIT {
             self.watch = Watch::None;
-            self.note = Some("Stopped watching the clipboard. Click the button again when you are ready.".into());
+            self.note = Some(
+                "Stopped watching the clipboard. Click the button again when you are ready.".into(),
+            );
             cx.notify();
             return false;
         }
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return true };
+        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+            return true;
+        };
         if self.last_clip.as_deref() == Some(text.as_str()) {
             return true;
         }
@@ -110,7 +120,9 @@ impl FacebookSetup {
             Watch::App => {
                 if connect::looks_like_app_id(&text) {
                     self.pending_app_id = Some(text);
-                    self.note = Some("Got the App ID. Now click Show next to App Secret and copy it.".into());
+                    self.note = Some(
+                        "Got the App ID. Now click Show next to App Secret and copy it.".into(),
+                    );
                 } else if connect::looks_like_app_secret(&text) {
                     self.pending_secret = Some(text);
                     self.note = Some("Got the App Secret. Now copy the App ID.".into());
@@ -136,14 +148,19 @@ impl FacebookSetup {
     }
 
     fn save_app(&mut self, cx: &mut Context<Self>) {
-        let (Some(app_id), Some(secret)) = (self.pending_app_id.take(), self.pending_secret.take()) else {
+        let (Some(app_id), Some(secret)) = (self.pending_app_id.take(), self.pending_secret.take())
+        else {
             return;
         };
         self.watch = Watch::None;
         self.busy = true;
         self.note = Some("Checking the app with Facebook...".into());
         cx.notify();
-        let (db, master_key, runtime) = (self.db.clone(), self.master_key.clone(), self.runtime.clone());
+        let (db, master_key, runtime) = (
+            self.db.clone(),
+            self.master_key.clone(),
+            self.runtime.clone(),
+        );
         cx.spawn(async move |this, cx| {
             let result = runtime
                 .spawn(async move {
@@ -160,10 +177,17 @@ impl FacebookSetup {
                 match result {
                     Ok(Ok((app_id, name))) => {
                         this.app_id = Some(app_id);
-                        this.note = Some(format!("Saved Meta app \"{name}\" (secret encrypted). Next: get a token.").into());
+                        this.note = Some(
+                            format!(
+                                "Saved Meta app \"{name}\" (secret encrypted). Next: get a token."
+                            )
+                            .into(),
+                        );
                         cx.emit(FacebookChanged);
                     }
-                    Ok(Err(e)) => this.note = Some(format!("{e:#} Copy both again to retry.").into()),
+                    Ok(Err(e)) => {
+                        this.note = Some(format!("{e:#} Copy both again to retry.").into())
+                    }
                     Err(e) => this.note = Some(format!("Check failed: {e}").into()),
                 }
                 cx.notify();
@@ -177,8 +201,15 @@ impl FacebookSetup {
         self.busy = true;
         self.note = Some("Got the token. Connecting your Pages...".into());
         cx.notify();
-        let (db, master_key, runtime) = (self.db.clone(), self.master_key.clone(), self.runtime.clone());
-        let niche_id = db.list_niches().ok().and_then(|n| n.first().map(|n| n.id.clone()));
+        let (db, master_key, runtime) = (
+            self.db.clone(),
+            self.master_key.clone(),
+            self.runtime.clone(),
+        );
+        let niche_id = db
+            .list_niches()
+            .ok()
+            .and_then(|n| n.first().map(|n| n.id.clone()));
         cx.spawn(async move |this, cx| {
             let result = runtime
                 .spawn(connect::connect_token(db, master_key, niche_id, token))
@@ -221,7 +252,11 @@ impl Render for FacebookSetup {
         let muted = cx.theme().muted_foreground;
         let primary = cx.theme().primary;
 
-        let step = |n: usize, title: &'static str, done: Option<String>, body: &'static str, buttons: Div| {
+        let step = |n: usize,
+                    title: &'static str,
+                    done: Option<String>,
+                    body: &'static str,
+                    buttons: Div| {
             h_flex()
                 .w_full()
                 .gap_3()
@@ -238,11 +273,23 @@ impl Render for FacebookSetup {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(if done.is_some() { primary } else { cx.theme().muted })
-                        .text_color(if done.is_some() { cx.theme().primary_foreground } else { cx.theme().foreground })
+                        .bg(if done.is_some() {
+                            primary
+                        } else {
+                            cx.theme().muted
+                        })
+                        .text_color(if done.is_some() {
+                            cx.theme().primary_foreground
+                        } else {
+                            cx.theme().foreground
+                        })
                         .text_sm()
                         .font_semibold()
-                        .child(if done.is_some() { "✓".to_string() } else { n.to_string() }),
+                        .child(if done.is_some() {
+                            "✓".to_string()
+                        } else {
+                            n.to_string()
+                        }),
                 )
                 .child(
                     v_flex()
@@ -251,7 +298,9 @@ impl Render for FacebookSetup {
                         .gap_1()
                         .child(div().font_semibold().child(title))
                         .child(div().text_xs().text_color(muted).child(body))
-                        .when_some(done, |this, d| this.child(div().text_xs().text_color(primary).child(d)))
+                        .when_some(done, |this, d| {
+                            this.child(div().text_xs().text_color(primary).child(d))
+                        })
                         .child(buttons.pt_1()),
                 )
         };

@@ -25,9 +25,17 @@ pub enum FontSpec {
 impl FontSpec {
     pub fn parse(raw: Option<&str>) -> Self {
         let raw = raw.unwrap_or("").trim();
-        if let Some(name) = raw.strip_prefix("system:").map(str::trim).filter(|n| !n.is_empty()) {
+        if let Some(name) = raw
+            .strip_prefix("system:")
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+        {
             Self::System(name.to_string())
-        } else if let Some(name) = raw.strip_prefix("google:").map(str::trim).filter(|n| !n.is_empty()) {
+        } else if let Some(name) = raw
+            .strip_prefix("google:")
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+        {
             Self::Google(name.to_string())
         } else {
             Self::Default
@@ -132,11 +140,16 @@ pub fn valid_google_family(family: &str) -> bool {
     let family = family.trim();
     !family.is_empty()
         && family.len() <= 64
-        && family.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ')
+        && family
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == ' ')
 }
 
 fn is_font_file(bytes: &[u8]) -> bool {
-    matches!(bytes.get(..4), Some([0, 1, 0, 0]) | Some(b"true") | Some(b"OTTO"))
+    matches!(
+        bytes.get(..4),
+        Some([0, 1, 0, 0]) | Some(b"true") | Some(b"OTTO")
+    )
 }
 
 /// Extracts (weight, url) pairs from a Google Fonts CSS response.
@@ -197,7 +210,13 @@ pub async fn download_google_font(family: &str, data_dir: &Path) -> Result<Vec<P
     std::fs::create_dir_all(&dir)?;
     let mut saved = Vec::new();
     for (weight, url) in faces {
-        let bytes = client.get(&url).send().await?.error_for_status()?.bytes().await?;
+        let bytes = client
+            .get(&url)
+            .send()
+            .await?
+            .error_for_status()?
+            .bytes()
+            .await?;
         if !is_font_file(&bytes) {
             bail!("The downloaded file for \"{family}\" is not a font.");
         }
@@ -215,7 +234,10 @@ mod tests {
     #[test]
     fn specs_round_trip() {
         assert_eq!(FontSpec::parse(None), FontSpec::Default);
-        assert_eq!(FontSpec::parse(Some("system: Nirmala UI")), FontSpec::System("Nirmala UI".into()));
+        assert_eq!(
+            FontSpec::parse(Some("system: Nirmala UI")),
+            FontSpec::System("Nirmala UI".into())
+        );
         let g = FontSpec::parse(Some("google:Hind Siliguri"));
         assert_eq!(g, FontSpec::Google("Hind Siliguri".into()));
         assert_eq!(FontSpec::parse(Some(&g.to_spec())), g);
@@ -250,7 +272,10 @@ mod tests {
         std::fs::write(g.join("Hind_Siliguri-400.ttf"), b"x").unwrap();
         std::fs::write(g.join("Other-400.ttf"), b"x").unwrap();
         let files = google_font_files(&dir, "Hind Siliguri");
-        assert_eq!(files.iter().map(|f| f.0).collect::<Vec<_>>(), vec![400, 700]);
+        assert_eq!(
+            files.iter().map(|f| f.0).collect::<Vec<_>>(),
+            vec![400, 700]
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

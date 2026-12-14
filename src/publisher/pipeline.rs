@@ -399,14 +399,19 @@ pub async fn render_brand_preview(
         .list_drafts(None, 200)?
         .into_iter()
         .find(|d| d.niche_id == branding.niche_id);
-    let niche = db.list_niches()?.into_iter().find(|n| n.id == branding.niche_id);
+    let niche = db
+        .list_niches()?
+        .into_iter()
+        .find(|n| n.id == branding.niche_id);
     let headline = latest
         .as_ref()
         .map(|d| d.headline.clone())
-        .unwrap_or_else(|| match niche.as_ref().map(|n| n.target_language.as_str()) {
-            Some("bn") => "আপনার পোস্টের শিরোনাম এখানে এভাবে দেখাবে".to_string(),
-            _ => "Your post headline will appear here like this".to_string(),
-        });
+        .unwrap_or_else(
+            || match niche.as_ref().map(|n| n.target_language.as_str()) {
+                Some("bn") => "আপনার পোস্টের শিরোনাম এখানে এভাবে দেখাবে".to_string(),
+                _ => "Your post headline will appear here like this".to_string(),
+            },
+        );
     let source = latest
         .as_ref()
         .map(|d| d.source_name.clone())
@@ -487,7 +492,10 @@ async fn render_preview(
         }
     }
     // A fresh file name per render so the UI image cache never shows a stale preview.
-    let output = dir.join(format!("{prefix}{}.png", chrono::Utc::now().timestamp_millis()));
+    let output = dir.join(format!(
+        "{prefix}{}.png",
+        chrono::Utc::now().timestamp_millis()
+    ));
     let date_label = chrono::Local::now().format("%d %b %Y").to_string();
     let browser = db.get_setting("browser.headless_path")?;
     render_card_png(
@@ -565,7 +573,11 @@ fn display_outlet(name: &str) -> String {
 }
 
 /// Downloads and validates an article image into `media/sources`, reusing a cached copy.
-pub(crate) async fn cache_source_image(client: &Client, data_dir: &Path, url: &str) -> Result<PathBuf> {
+pub(crate) async fn cache_source_image(
+    client: &Client,
+    data_dir: &Path,
+    url: &str,
+) -> Result<PathBuf> {
     let parsed = url::Url::parse(url).context("invalid image URL")?;
     if !matches!(parsed.scheme(), "http" | "https") {
         bail!("unsupported image URL scheme");
@@ -853,7 +865,10 @@ mod render_tests {
         // One headline per bundled script; samples are kept in %TEMP% for eyeballing.
         let headlines = [
             ("bn", "৫ হাজার শিক্ষক নিয়োগের বিজ্ঞপ্তি প্রকাশ"),
-            ("bnmix", "ঢাকায় Google ও Microsoft-এর নতুন অফিস, ২০২৭ সালে ৫০০ নিয়োগ"),
+            (
+                "bnmix",
+                "ঢাকায় Google ও Microsoft-এর নতুন অফিস, ২০২৭ সালে ৫০০ নিয়োগ",
+            ),
             ("hi", "सरकारी नौकरियों में 5,000 नई भर्तियों की घोषणा"),
             ("ar", "الإعلان عن 5000 وظيفة جديدة للمعلمين"),
             ("ta", "5,000 ஆசிரியர் பணியிடங்கள் அறிவிப்பு"),
@@ -893,7 +908,10 @@ mod render_tests {
         let first = render_brand_preview(&db, &dir, &branding).await.unwrap();
         let second = render_brand_preview(&db, &dir, &branding).await.unwrap();
         assert!(second.exists());
-        assert!(!first.exists() || first == second, "older preview is cleaned up");
+        assert!(
+            !first.exists() || first == second,
+            "older preview is cleaned up"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -905,7 +923,9 @@ mod render_tests {
             return;
         }
         let dir = std::env::temp_dir().join(format!("syndicate-gfont-{}", uuid::Uuid::new_v4()));
-        let files = crate::fonts::download_google_font("Hind Siliguri", &dir).await.unwrap();
+        let files = crate::fonts::download_google_font("Hind Siliguri", &dir)
+            .await
+            .unwrap();
         assert_eq!(files.len(), 2, "regular and bold");
         let db = Database::open_in_memory().unwrap();
         let branding = db.niche_branding("niche-tech-ai").unwrap();
@@ -917,8 +937,13 @@ mod render_tests {
             branding: &branding,
             custom_font: crate::fonts::card_font(Some("google:Hind Siliguri"), &dir),
         };
-        let path = render_card_png(&request, &dir.join("card.png"), None).await.unwrap();
-        let _ = std::fs::copy(&path, std::env::temp_dir().join("syndicate-card-sample-gfont.png"));
+        let path = render_card_png(&request, &dir.join("card.png"), None)
+            .await
+            .unwrap();
+        let _ = std::fs::copy(
+            &path,
+            std::env::temp_dir().join("syndicate-card-sample-gfont.png"),
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -184,7 +184,11 @@ async fn ingest_feed(
         };
         if let Some((_, _, true)) = known {
             if let Some(niche) = niche {
-                db.link_item_to_niche(&crate::db::url_hash(&canonical_url), &niche.id, discovered_via)?;
+                db.link_item_to_niche(
+                    &crate::db::url_hash(&canonical_url),
+                    &niche.id,
+                    discovered_via,
+                )?;
             }
             report.duplicates_skipped += 1;
             continue;
@@ -192,7 +196,10 @@ async fn ingest_feed(
         if let Some((id, _, false)) = known
             && !is_google_news_url(&canonical_url)
         {
-            if refetch_article(db, client, id, browser_override).await.unwrap_or(false) {
+            if refetch_article(db, client, id, browser_override)
+                .await
+                .unwrap_or(false)
+            {
                 report.articles_refreshed += 1;
             }
             if let Some(niche) = niche
@@ -221,7 +228,8 @@ async fn ingest_feed(
         let mut status = "new".to_string();
 
         if !is_google_news_url(&canonical_url) {
-            let (fetched, extracted) = fetch_article(client, &canonical_url, browser_override).await;
+            let (fetched, extracted) =
+                fetch_article(client, &canonical_url, browser_override).await;
             if !fetched.html.is_empty() {
                 match extracted {
                     Ok(article) => {
@@ -255,7 +263,11 @@ async fn ingest_feed(
             }
         }
 
-        let dates = dates::reconcile(feed_date.as_deref(), publisher_date.as_deref(), chrono::Utc::now());
+        let dates = dates::reconcile(
+            feed_date.as_deref(),
+            publisher_date.as_deref(),
+            chrono::Utc::now(),
+        );
         if dates.feed_was_wrong {
             report.dates_corrected += 1;
         }
@@ -348,12 +360,24 @@ pub async fn refetch_article(
     let (fetched, extracted) = fetch_article(client, &url, browser_override).await;
     let article = extracted?;
     let text = Some(article.article_text.trim()).filter(|t| !t.is_empty());
-    let published =
-        dates::reconcile(feed_date.as_deref(), article.published_at.as_deref(), chrono::Utc::now()).published_at;
+    let published = dates::reconcile(
+        feed_date.as_deref(),
+        article.published_at.as_deref(),
+        chrono::Utc::now(),
+    )
+    .published_at;
     db.update_canonical_content(
         id,
-        article.canonical_url.as_deref().filter(|u| !u.is_empty()).unwrap_or(&url),
-        article.title.as_deref().map(str::trim).filter(|t| !t.is_empty()),
+        article
+            .canonical_url
+            .as_deref()
+            .filter(|u| !u.is_empty())
+            .unwrap_or(&url),
+        article
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty()),
         text,
         published.as_deref(),
         article.lead_image.as_deref(),
@@ -411,10 +435,11 @@ pub async fn fetch_article(
         .map_or(true, |a| a.article_text.chars().count() < 300);
     if thin && let Some(amp) = amp_url(&fetched.html, url) {
         let amp_fetch = fetch_with_local_fallback(client, &amp, browser_override).await;
-        if let Ok(amp_article) = extract_article(&amp_fetch.html, &amp).and_then(reject_block_page) {
-            let longer = extracted
-                .as_ref()
-                .map_or(true, |a| amp_article.article_text.len() > a.article_text.len());
+        if let Ok(amp_article) = extract_article(&amp_fetch.html, &amp).and_then(reject_block_page)
+        {
+            let longer = extracted.as_ref().map_or(true, |a| {
+                amp_article.article_text.len() > a.article_text.len()
+            });
             if longer {
                 extracted = Ok(amp_article);
                 fetched.tier_used = "amp_page";

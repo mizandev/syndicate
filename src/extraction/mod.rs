@@ -77,7 +77,11 @@ pub fn extract_article(html: &str, page_url: &str) -> Result<ExtractedArticle> {
     let mut json_body = String::new();
     let mut json_dated = false;
     if out.published_at.is_none() {
-        out.published_at = first_attr(&document, &["article time[datetime]", "time[datetime]"], "datetime");
+        out.published_at = first_attr(
+            &document,
+            &["article time[datetime]", "time[datetime]"],
+            "datetime",
+        );
     }
     for object in &json_ld {
         if out.title.is_none() {
@@ -87,9 +91,7 @@ pub fn extract_article(html: &str, page_url: &str) -> Result<ExtractedArticle> {
             out.author = json_author(object);
         }
         // The publisher's structured date is the most reliable one on the page.
-        if !json_dated
-            && let Some(date) = json_string(object, &["datePublished", "dateCreated"])
-        {
+        if !json_dated && let Some(date) = json_string(object, &["datePublished", "dateCreated"]) {
             out.published_at = Some(date);
             json_dated = true;
         }
@@ -159,7 +161,9 @@ fn drop_bylines(paragraphs: Vec<String>, author: Option<&str>) -> Vec<String> {
                 return true;
             }
             let lower = p.to_lowercase();
-            let is_author = author.as_deref().is_some_and(|a| !a.is_empty() && lower == a);
+            let is_author = author
+                .as_deref()
+                .is_some_and(|a| !a.is_empty() && lower == a);
             let bare = p.trim_start_matches(['•', '>', '#', ' ']);
             !(BYLINE.is_match(bare.trim()) || is_author)
         })
@@ -198,7 +202,10 @@ fn readable_paragraphs(html: &str, page_url: &str) -> Option<(Vec<String>, Optio
 fn html_fragment_paragraphs(fragment: &str) -> Vec<String> {
     let unescaped;
     let fragment = if fragment.contains("&lt;p") || fragment.contains("&lt;/p") {
-        unescaped = Html::parse_fragment(fragment).root_element().text().collect::<String>();
+        unescaped = Html::parse_fragment(fragment)
+            .root_element()
+            .text()
+            .collect::<String>();
         unescaped.as_str()
     } else {
         fragment
@@ -218,9 +225,10 @@ fn html_fragment_paragraphs(fragment: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for el in doc.select(&blocks) {
         // Skip a block nested in another block we already take (a <p> inside a <blockquote>).
-        let nested = el.ancestors().filter_map(scraper::ElementRef::wrap).any(|a| {
-            matches!(a.value().name(), "p" | "blockquote" | "li")
-        });
+        let nested = el
+            .ancestors()
+            .filter_map(scraper::ElementRef::wrap)
+            .any(|a| matches!(a.value().name(), "p" | "blockquote" | "li"));
         if nested {
             continue;
         }
@@ -264,9 +272,15 @@ fn extract_body_paragraphs(document: &Html) -> Vec<String> {
                 continue;
             };
             for p in node.select(&p_sel) {
-                let in_chrome = p.ancestors().filter_map(scraper::ElementRef::wrap).any(|a| {
-                    matches!(a.value().name(), "header" | "footer" | "nav" | "aside" | "form")
-                });
+                let in_chrome = p
+                    .ancestors()
+                    .filter_map(scraper::ElementRef::wrap)
+                    .any(|a| {
+                        matches!(
+                            a.value().name(),
+                            "header" | "footer" | "nav" | "aside" | "form"
+                        )
+                    });
                 // Text nodes already carry their own spacing; joining with a space would
                 // put one before punctuation after a link ("Myanmar .").
                 let text = normalize_text(&p.text().collect::<String>());
@@ -555,7 +569,11 @@ mod tests {
             <body><article><p>Short page text.</p></article></body></html>"#
         );
         let a = extract_article(&html, "https://example.com/b").unwrap();
-        assert!(a.article_text.starts_with("First paragraph"), "{}", a.article_text);
+        assert!(
+            a.article_text.starts_with("First paragraph"),
+            "{}",
+            a.article_text
+        );
         assert!(!a.article_text.contains("&lt;") && !a.article_text.contains("<p>"));
         assert!(a.article_text.contains("\n\nSecond paragraph"));
     }
@@ -567,7 +585,11 @@ mod tests {
             story(3)
         );
         let a = extract_article(&html, "https://example.com/c").unwrap();
-        assert!(a.article_text.contains("inside Myanmar. That"), "{}", a.article_text);
+        assert!(
+            a.article_text.contains("inside Myanmar. That"),
+            "{}",
+            a.article_text
+        );
     }
 
     #[test]

@@ -95,7 +95,10 @@ where
             .filter(|t| t.niche_id == niche_id && t.is_active)
             .count()
     };
-    let has_terms = snapshot.niches.iter().any(|n| n.is_active && terms_for(&n.id) > 0);
+    let has_terms = snapshot
+        .niches
+        .iter()
+        .any(|n| n.is_active && terms_for(&n.id) > 0);
 
     // (done, title, how, where to go)
     let steps: [(bool, &str, &str, Route); 5] = [
@@ -404,16 +407,23 @@ pub fn friendly_date(value: Option<&str>) -> String {
     };
     let format = "%-d %b %Y, %-I:%M %p";
     if let Ok(when) = chrono::DateTime::parse_from_rfc3339(raw) {
-        return when.with_timezone(&chrono::Local).format(format).to_string();
+        return when
+            .with_timezone(&chrono::Local)
+            .format(format)
+            .to_string();
     }
     if let Ok(when) = chrono::DateTime::parse_from_rfc2822(raw) {
-        return when.with_timezone(&chrono::Local).format(format).to_string();
+        return when
+            .with_timezone(&chrono::Local)
+            .format(format)
+            .to_string();
     }
     // Older entries kept the publisher's own wording or local time without a zone.
     match crate::ingestion::dates::parse(raw) {
-        Some(crate::ingestion::dates::Parsed::Zoned(when)) => {
-            when.with_timezone(&chrono::Local).format(format).to_string()
-        }
+        Some(crate::ingestion::dates::Parsed::Zoned(when)) => when
+            .with_timezone(&chrono::Local)
+            .format(format)
+            .to_string(),
         Some(crate::ingestion::dates::Parsed::Local(naive)) => naive.format(format).to_string(),
         None => raw.to_string(),
     }
@@ -422,30 +432,39 @@ pub fn friendly_date(value: Option<&str>) -> String {
 /// Article text with its light markup drawn: "## " subheadings, "• " list items, "> "
 /// quotes, blank lines between paragraphs and line breaks inside them.
 pub fn article_body(text: &str, cx: &App) -> Div {
-    v_flex().gap_3().children(text.split("\n\n").map(str::trim).filter(|b| !b.is_empty()).map(|block| {
-        if let Some(heading) = block.strip_prefix("## ") {
-            crate::ui::fonts::content_text(heading.to_string(), cx)
-                .font_bold()
-                .text_base()
-                .pt_1()
-        } else if let Some(item) = block.strip_prefix("• ") {
-            h_flex()
-                .gap_2()
-                .items_start()
-                .pl_2()
-                .child(div().child("•"))
-                .child(crate::ui::fonts::content_text(item.to_string(), cx).flex_1().min_w_0())
-        } else if let Some(quote) = block.strip_prefix("> ") {
-            crate::ui::fonts::content_text(quote.to_string(), cx)
-                .pl_3()
-                .border_l_2()
-                .border_color(cx.theme().primary)
-                .italic()
-                .text_color(cx.theme().muted_foreground)
-        } else {
-            crate::ui::fonts::content_text(block.to_string(), cx)
-        }
-    }))
+    v_flex().gap_3().children(
+        text.split("\n\n")
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .map(|block| {
+                if let Some(heading) = block.strip_prefix("## ") {
+                    crate::ui::fonts::content_text(heading.to_string(), cx)
+                        .font_bold()
+                        .text_base()
+                        .pt_1()
+                } else if let Some(item) = block.strip_prefix("• ") {
+                    h_flex()
+                        .gap_2()
+                        .items_start()
+                        .pl_2()
+                        .child(div().child("•"))
+                        .child(
+                            crate::ui::fonts::content_text(item.to_string(), cx)
+                                .flex_1()
+                                .min_w_0(),
+                        )
+                } else if let Some(quote) = block.strip_prefix("> ") {
+                    crate::ui::fonts::content_text(quote.to_string(), cx)
+                        .pl_3()
+                        .border_l_2()
+                        .border_color(cx.theme().primary)
+                        .italic()
+                        .text_color(cx.theme().muted_foreground)
+                } else {
+                    crate::ui::fonts::content_text(block.to_string(), cx)
+                }
+            }),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -463,7 +482,8 @@ pub fn render_niches_and_feeds(
     rereading_article: Option<i64>,
     selected_article_id: Option<i64>,
     ingestion_running: bool,
-    cx: &App) -> impl IntoElement {
+    cx: &App,
+) -> impl IntoElement {
     let query = article_query.read(cx).value().to_string();
     let (visible, matching_len, page, pages) = visible_articles(snapshot, &query, article_page);
     let prev = on_page.clone();
@@ -827,21 +847,36 @@ pub fn render_ai_providers(
     };
 
     let chain_panel = section_panel("Drafting Order (free-tier cloud first, local last)", cx)
-        .children(snapshot.rewrite_chain.iter().enumerate().map(|(ix, (provider, model))| {
-            let readiness = if *provider == LlmProvider::Ollama {
-                "last resort, only if installed".to_string()
-            } else {
-                match key_count(*provider) {
-                    0 => "no keys yet, skipped".to_string(),
-                    1 => "1 active key".to_string(),
-                    n => format!("{n} active keys, rotated"),
-                }
-            };
-            h_flex()
-                .gap_2()
-                .child(div().font_semibold().child(format!("{}. {}", ix + 1, provider_label(*provider))))
-                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!("{model} • {readiness}")))
-        }));
+        .children(
+            snapshot
+                .rewrite_chain
+                .iter()
+                .enumerate()
+                .map(|(ix, (provider, model))| {
+                    let readiness = if *provider == LlmProvider::Ollama {
+                        "last resort, only if installed".to_string()
+                    } else {
+                        match key_count(*provider) {
+                            0 => "no keys yet, skipped".to_string(),
+                            1 => "1 active key".to_string(),
+                            n => format!("{n} active keys, rotated"),
+                        }
+                    };
+                    h_flex()
+                        .gap_2()
+                        .child(div().font_semibold().child(format!(
+                            "{}. {}",
+                            ix + 1,
+                            provider_label(*provider)
+                        )))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!("{model} • {readiness}")),
+                        )
+                }),
+        );
 
     let pick = on_pick_provider.clone();
     let save = on_save_key.clone();
@@ -892,14 +927,19 @@ pub fn render_ai_providers(
 
     let keys_panel = section_panel("Stored Keys", cx)
         .when(snapshot.ai_keys.is_empty(), |this| {
-            this.child(note_text("No keys yet. Add a Groq, Gemini or Cloudflare key above to start drafting.", cx))
+            this.child(note_text(
+                "No keys yet. Add a Groq, Gemini or Cloudflare key above to start drafting.",
+                cx,
+            ))
         })
         .children(snapshot.ai_keys.iter().map(|key| {
             let id = key.id;
             let active = key.is_active;
             let status = match key.rate_limit_reset_at {
                 _ if !active => "paused".to_string(),
-                Some(until) if until > now_ms => format!("cooling down {}s", (until - now_ms + 999) / 1000),
+                Some(until) if until > now_ms => {
+                    format!("cooling down {}s", (until - now_ms + 999) / 1000)
+                }
                 _ => "ready".to_string(),
             };
             let toggle = on_toggle_key.clone();
@@ -915,14 +955,26 @@ pub fn render_ai_providers(
                 .border_color(cx.theme().border)
                 .child(
                     v_flex()
-                        .child(div().font_semibold().child(format!("{} • {}", provider_label(key.provider), key.secret_name)))
-                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
-                            "{}{} • used {} times • {}",
-                            key.masked_id,
-                            key.account_id.as_deref().map(|a| format!(" • account {a}")).unwrap_or_default(),
-                            key.usage_count,
-                            status
-                        ))),
+                        .child(div().font_semibold().child(format!(
+                            "{} • {}",
+                            provider_label(key.provider),
+                            key.secret_name
+                        )))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{}{} • used {} times • {}",
+                                    key.masked_id,
+                                    key.account_id
+                                        .as_deref()
+                                        .map(|a| format!(" • account {a}"))
+                                        .unwrap_or_default(),
+                                    key.usage_count,
+                                    status
+                                )),
+                        ),
                 )
                 .child(
                     h_flex()
@@ -944,7 +996,11 @@ pub fn render_ai_providers(
                 )
         }));
 
-    v_flex().gap_4().child(chain_panel).child(add_panel).child(keys_panel)
+    v_flex()
+        .gap_4()
+        .child(chain_panel)
+        .child(add_panel)
+        .child(keys_panel)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1074,4 +1130,3 @@ pub fn render_facebook_settings(
                 .child(note_text("Images and cards are kept in the media folder next to it. Back up this folder (including vault.key) to move Syndicate to another PC.", cx)),
         )
 }
-

@@ -18,8 +18,14 @@ use crate::db::Database;
 
 #[derive(Clone, Copy)]
 enum Kind {
-    Int { min: i64, max: i64 },
-    Float { min: f64, max: f64 },
+    Int {
+        min: i64,
+        max: i64,
+    },
+    Float {
+        min: f64,
+        max: f64,
+    },
     Bool,
     /// Posting window such as `08-23` (24-hour clock, may wrap past midnight).
     Hours,
@@ -50,7 +56,13 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "Local 24-hour window for automatic posts, e.g. 08-23. 22-06 runs overnight.",
                 kind: Kind::Hours,
                 default: "08-23",
-                presets: &[("Daytime", "08-23"), ("Office hours", "09-18"), ("Evening", "16-23"), ("Overnight", "22-06"), ("All day", "00-24")],
+                presets: &[
+                    ("Daytime", "08-23"),
+                    ("Office hours", "09-18"),
+                    ("Evening", "16-23"),
+                    ("Overnight", "22-06"),
+                    ("All day", "00-24"),
+                ],
             },
             Spec {
                 key: "scheduler.min_minutes_between_posts",
@@ -58,7 +70,12 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "Smallest gap between two automatic posts on a Page.",
                 kind: Kind::Int { min: 1, max: 1440 },
                 default: "30",
-                presets: &[("15 min", "15"), ("30 min", "30"), ("1 hour", "60"), ("2 hours", "120")],
+                presets: &[
+                    ("15 min", "15"),
+                    ("30 min", "30"),
+                    ("1 hour", "60"),
+                    ("2 hours", "120"),
+                ],
             },
             Spec {
                 key: "scheduler.max_posts_per_day",
@@ -66,7 +83,13 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "Most automatic posts per day. Manual Publish ignores this.",
                 kind: Kind::Int { min: 0, max: 100 },
                 default: "12",
-                presets: &[("4", "4"), ("8", "8"), ("12", "12"), ("24", "24"), ("None", "0")],
+                presets: &[
+                    ("4", "4"),
+                    ("8", "8"),
+                    ("12", "12"),
+                    ("24", "24"),
+                    ("None", "0"),
+                ],
             },
             Spec {
                 key: "scheduler.poll_interval_minutes",
@@ -74,7 +97,12 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 help: "How often the scheduler looks for new stories.",
                 kind: Kind::Int { min: 5, max: 1440 },
                 default: "30",
-                presets: &[("15 min", "15"), ("30 min", "30"), ("1 hour", "60"), ("3 hours", "180")],
+                presets: &[
+                    ("15 min", "15"),
+                    ("30 min", "30"),
+                    ("1 hour", "60"),
+                    ("3 hours", "180"),
+                ],
             },
             Spec {
                 key: "scheduler.auto_draft",
@@ -114,7 +142,10 @@ const GROUPS: &[(&str, &[Spec])] = &[
                 key: "dedupe.fuzzy_threshold",
                 label: "Same-story match (0.50 to 0.99)",
                 help: "How alike two headlines must be to count as one story. Higher merges less.",
-                kind: Kind::Float { min: 0.5, max: 0.99 },
+                kind: Kind::Float {
+                    min: 0.5,
+                    max: 0.99,
+                },
                 default: "0.82",
                 presets: &[("Loose", "0.75"), ("Balanced", "0.82"), ("Strict", "0.90")],
             },
@@ -208,7 +239,11 @@ fn validate(spec: &Spec, raw: &str) -> Result<String, String> {
                         && b.chars().all(|c| c.is_ascii_digit())
                 })
             });
-            if ok { Ok(value.into()) } else { bad("use a version such as v26.0.") }
+            if ok {
+                Ok(value.into())
+            } else {
+                bad("use a version such as v26.0.")
+            }
         }
         Kind::OptionalFile => {
             if value.is_empty() || std::path::Path::new(value).is_file() {
@@ -266,7 +301,9 @@ impl SettingsPanel {
                 let key = crate::fonts::UI_BENGALI_FONT_SETTING;
                 match this.db.set_setting(key, &picked.0, "string") {
                     Ok(()) => crate::ui::fonts::set_bengali_font(Some(&picked.0), cx),
-                    Err(error) => this.note = Some(format!("Could not save the font: {error}").into()),
+                    Err(error) => {
+                        this.note = Some(format!("Could not save the font: {error}").into())
+                    }
                 }
                 cx.refresh_windows();
             },
@@ -315,7 +352,12 @@ impl SettingsPanel {
         for spec in GROUPS.iter().flat_map(|(_, specs)| specs.iter()) {
             let raw = match self.inputs.get(spec.key) {
                 Some(input) => input.read(cx).value().to_string(),
-                None => self.toggles.get(spec.key).copied().unwrap_or(false).to_string(),
+                None => self
+                    .toggles
+                    .get(spec.key)
+                    .copied()
+                    .unwrap_or(false)
+                    .to_string(),
             };
             match validate(spec, &raw) {
                 Ok(value) => values.push((spec, value)),
@@ -338,7 +380,8 @@ impl SettingsPanel {
             .collect::<Vec<_>>();
         cx.emit(SettingsSaved);
         self.note = Some(if failed.is_empty() {
-            "Settings saved. The scheduler picks them up on its next check (within a minute).".into()
+            "Settings saved. The scheduler picks them up on its next check (within a minute)."
+                .into()
         } else {
             format!("Some settings were not saved: {}", failed.join("; ")).into()
         });
@@ -411,7 +454,8 @@ impl SettingsPanel {
                             {
                                 let value = path.to_string_lossy().to_string();
                                 let _ = cx.update(|window, cx| {
-                                    input.update(cx, |state, cx| state.set_value(value, window, cx));
+                                    input
+                                        .update(cx, |state, cx| state.set_value(value, window, cx));
                                 });
                             }
                         })
@@ -535,10 +579,16 @@ mod tests {
 
     #[test]
     fn validates_values() {
-        assert_eq!(validate(spec("scheduler.posting_hours"), "8-23").unwrap(), "08-23");
+        assert_eq!(
+            validate(spec("scheduler.posting_hours"), "8-23").unwrap(),
+            "08-23"
+        );
         assert!(validate(spec("scheduler.posting_hours"), "8-8").is_err());
         assert!(validate(spec("scheduler.max_posts_per_day"), "500").is_err());
-        assert_eq!(validate(spec("dedupe.fuzzy_threshold"), "0.8").unwrap(), "0.80");
+        assert_eq!(
+            validate(spec("dedupe.fuzzy_threshold"), "0.8").unwrap(),
+            "0.80"
+        );
         assert!(validate(spec("facebook.graph_api_version"), "26").is_err());
         assert!(validate(spec("facebook.graph_api_version"), "v26.0").is_ok());
         assert!(validate(spec("browser.headless_path"), "").is_ok());

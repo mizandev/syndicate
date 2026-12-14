@@ -28,18 +28,54 @@ type ColorField = (
 
 const COLOR_FIELDS: [ColorField; 7] = [
     ("Headline", |b| &b.title_color, |b, v| b.title_color = v),
-    ("Brand name", |b| &b.branding_color, |b, v| b.branding_color = v),
-    ("Brand bar background", |b| &b.second_grid_bg_color, |b, v| b.second_grid_bg_color = v),
-    ("Brand bar text", |b| &b.second_grid_text_color, |b, v| b.second_grid_text_color = v),
-    ("Divider line", |b| &b.divider_color, |b, v| b.divider_color = v),
-    ("Source bar background", |b| &b.third_grid_bg_color, |b, v| b.third_grid_bg_color = v),
-    ("Source bar text", |b| &b.third_grid_text_color, |b, v| b.third_grid_text_color = v),
+    (
+        "Brand name",
+        |b| &b.branding_color,
+        |b, v| b.branding_color = v,
+    ),
+    (
+        "Brand bar background",
+        |b| &b.second_grid_bg_color,
+        |b, v| b.second_grid_bg_color = v,
+    ),
+    (
+        "Brand bar text",
+        |b| &b.second_grid_text_color,
+        |b, v| b.second_grid_text_color = v,
+    ),
+    (
+        "Divider line",
+        |b| &b.divider_color,
+        |b, v| b.divider_color = v,
+    ),
+    (
+        "Source bar background",
+        |b| &b.third_grid_bg_color,
+        |b, v| b.third_grid_bg_color = v,
+    ),
+    (
+        "Source bar text",
+        |b| &b.third_grid_text_color,
+        |b, v| b.third_grid_text_color = v,
+    ),
 ];
 
 const POST_MODES: [(PostMode, &str, &str); 4] = [
-    (PostMode::BrandedCard, "Branded card", "Headline card made from the source photo"),
-    (PostMode::SourcePhoto, "Source photo", "The article's own photo, no overlay"),
-    (PostMode::LinkCard, "Link preview", "Facebook's link preview of the article"),
+    (
+        PostMode::BrandedCard,
+        "Branded card",
+        "Headline card made from the source photo",
+    ),
+    (
+        PostMode::SourcePhoto,
+        "Source photo",
+        "The article's own photo, no overlay",
+    ),
+    (
+        PostMode::LinkCard,
+        "Link preview",
+        "Facebook's link preview of the article",
+    ),
     (PostMode::TextOnly, "Text only", "Caption with no image"),
 ];
 
@@ -52,9 +88,7 @@ const ASPECTS: [(&str, &str); 3] = [
 /// Accepts `#rgb` and `#rrggbb`.
 pub fn is_hex_color(value: &str) -> bool {
     let v = value.trim();
-    v.starts_with('#')
-        && matches!(v.len(), 4 | 7)
-        && v[1..].chars().all(|c| c.is_ascii_hexdigit())
+    v.starts_with('#') && matches!(v.len(), 4 | 7) && v[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
 fn hex_to_rgb(value: &str) -> Option<u32> {
@@ -125,7 +159,8 @@ impl BrandStudio {
             &font_picker,
             |this, _, picked: &crate::ui::fonts::FontPicked, cx| {
                 this.card_font = picked.0.clone();
-                this.note = Some("Card font changed. Click Render Preview to see it, then Save.".into());
+                this.note =
+                    Some("Card font changed. Click Render Preview to see it, then Save.".into());
                 cx.notify();
             },
         );
@@ -153,7 +188,12 @@ impl BrandStudio {
     }
 
     /// Reloads niches and fills the form for `niche_id` (or the first niche).
-    pub fn reload(&mut self, niche_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn reload(
+        &mut self,
+        niche_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.niches = self.db.list_niches().unwrap_or_default();
         let target = niche_id
             .or_else(|| self.niche_id.clone())
@@ -169,15 +209,29 @@ impl BrandStudio {
         };
         self.post_mode = branding.post_mode;
         self.aspect_ratio = branding.aspect_ratio.clone();
-        let set = |input: &Entity<InputState>, value: String, window: &mut Window, cx: &mut Context<Self>| {
+        let set = |input: &Entity<InputState>,
+                   value: String,
+                   window: &mut Window,
+                   cx: &mut Context<Self>| {
             input.update(cx, |state, cx| state.set_value(value, window, cx));
         };
         set(&self.brand_text, branding.brand_text.clone(), window, cx);
-        set(&self.logo_path, branding.logo_path.clone().unwrap_or_default(), window, cx);
-        set(&self.font_px, branding.title_font_base_px.to_string(), window, cx);
+        set(
+            &self.logo_path,
+            branding.logo_path.clone().unwrap_or_default(),
+            window,
+            cx,
+        );
+        set(
+            &self.font_px,
+            branding.title_font_base_px.to_string(),
+            window,
+            cx,
+        );
         self.card_font = branding.font_path.clone().unwrap_or_default();
         let spec = self.card_font.clone();
-        self.font_picker.update(cx, |picker, cx| picker.set_current(Some(&spec), cx));
+        self.font_picker
+            .update(cx, |picker, cx| picker.set_current(Some(&spec), cx));
         for (input, (_, get, _)) in self.colors.clone().iter().zip(COLOR_FIELDS) {
             set(input, get(&branding).to_string(), window, cx);
         }
@@ -189,7 +243,10 @@ impl BrandStudio {
     /// Builds branding from the form, or explains what is wrong.
     fn read_form(&self, cx: &App) -> Result<NicheBranding, String> {
         let niche_id = self.niche_id.clone().ok_or("Create a niche first.")?;
-        let mut branding = self.db.niche_branding(&niche_id).map_err(|e| e.to_string())?;
+        let mut branding = self
+            .db
+            .niche_branding(&niche_id)
+            .map_err(|e| e.to_string())?;
         branding.post_mode = self.post_mode;
         branding.aspect_ratio = self.aspect_ratio.clone();
         branding.brand_text = self.brand_text.read(cx).value().trim().to_string();
@@ -317,45 +374,59 @@ impl Render for BrandStudio {
 
         if self.niches.is_empty() {
             return v_flex().child(
-                panel("Brand Studio", cx).child(Label::new("Create a niche in Niches & Feeds first.")),
+                panel("Brand Studio", cx)
+                    .child(Label::new("Create a niche in Niches & Feeds first.")),
             );
         }
 
-        let niche_picker = h_flex().gap_2().flex_wrap().children(self.niches.iter().enumerate().map(
-            |(ix, niche)| {
-                let id = niche.id.clone();
-                Button::new(("brand-niche", ix))
-                    .small()
-                    .selected(self.niche_id.as_deref() == Some(niche.id.as_str()))
-                    .label(niche.name.clone())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.reload(Some(id.clone()), window, cx);
-                    }))
-            },
-        ));
+        let niche_picker =
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .children(self.niches.iter().enumerate().map(|(ix, niche)| {
+                    let id = niche.id.clone();
+                    Button::new(("brand-niche", ix))
+                        .small()
+                        .selected(self.niche_id.as_deref() == Some(niche.id.as_str()))
+                        .label(niche.name.clone())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.reload(Some(id.clone()), window, cx);
+                        }))
+                }));
 
-        let post_modes = v_flex().gap_1().children(POST_MODES.into_iter().enumerate().map(
-            |(ix, (mode, label, hint))| {
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        Button::new(("post-mode", ix))
-                            .small()
-                            .w(px(130.))
-                            .selected(self.post_mode == mode)
-                            .label(label)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.post_mode = mode;
-                                cx.notify();
-                            })),
-                    )
-                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child(hint))
-            },
-        ));
+        let post_modes = v_flex()
+            .gap_1()
+            .children(
+                POST_MODES
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, (mode, label, hint))| {
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new(("post-mode", ix))
+                                    .small()
+                                    .w(px(130.))
+                                    .selected(self.post_mode == mode)
+                                    .label(label)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.post_mode = mode;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(hint),
+                            )
+                    }),
+            );
 
-        let aspects = h_flex().gap_2().children(ASPECTS.into_iter().enumerate().map(
-            |(ix, (ratio, label))| {
+        let aspects = h_flex()
+            .gap_2()
+            .children(ASPECTS.into_iter().enumerate().map(|(ix, (ratio, label))| {
                 Button::new(("aspect", ix))
                     .small()
                     .selected(self.aspect_ratio == ratio)
@@ -364,33 +435,34 @@ impl Render for BrandStudio {
                         this.aspect_ratio = ratio.to_string();
                         cx.notify();
                     }))
-            },
-        ));
+            }));
 
-        let color_rows = v_flex().gap_2().children(
-            self.colors
-                .iter()
-                .zip(COLOR_FIELDS)
-                .map(|(input, (label, _, _))| {
-                    let swatch = hex_to_rgb(&input.read(cx).value())
-                        .map(rgb)
-                        .unwrap_or_else(|| rgb(0x808080));
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .size_6()
-                                .flex_shrink_0()
-                                .rounded(cx.theme().radius)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .bg(swatch),
-                        )
-                        .child(div().w(px(150.)).text_sm().child(label))
-                        .child(div().w(px(120.)).child(Input::new(input).small()))
-                }),
-        );
+        let color_rows = v_flex()
+            .gap_2()
+            .children(
+                self.colors
+                    .iter()
+                    .zip(COLOR_FIELDS)
+                    .map(|(input, (label, _, _))| {
+                        let swatch = hex_to_rgb(&input.read(cx).value())
+                            .map(rgb)
+                            .unwrap_or_else(|| rgb(0x808080));
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .size_6()
+                                    .flex_shrink_0()
+                                    .rounded(cx.theme().radius)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(swatch),
+                            )
+                            .child(div().w(px(150.)).text_sm().child(label))
+                            .child(div().w(px(120.)).child(Input::new(input).small()))
+                    }),
+            );
 
         let form = v_flex()
             .flex_1()
@@ -467,7 +539,11 @@ impl Render for BrandStudio {
                     Button::new("render-preview")
                         .small()
                         .icon(IconName::Eye)
-                        .label(if self.rendering { "Rendering..." } else { "Render Preview" })
+                        .label(if self.rendering {
+                            "Rendering..."
+                        } else {
+                            "Render Preview"
+                        })
                         .disabled(self.rendering)
                         .on_click(cx.listener(|this, _, _, cx| this.render_preview(cx))),
                 ),

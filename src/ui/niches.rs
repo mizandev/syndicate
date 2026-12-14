@@ -24,7 +24,11 @@ pub struct NichesChanged;
 /// Splits comma or newline separated text into trimmed, non-empty, unique items.
 pub fn split_list(raw: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for item in raw.split([',', '\n']).map(str::trim).filter(|s| !s.is_empty()) {
+    for item in raw
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         if !out.iter().any(|o| o.eq_ignore_ascii_case(item)) {
             out.push(item.to_string());
         }
@@ -151,7 +155,12 @@ impl NicheEditor {
     }
 
     /// Reloads niches and opens `niche_id`, the current niche, or the first one.
-    pub fn reload(&mut self, niche_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn reload(
+        &mut self,
+        niche_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.niches = self.db.list_niches().unwrap_or_default();
         let target = niche_id
             .or_else(|| self.niche_id.clone())
@@ -172,13 +181,19 @@ impl NicheEditor {
         self.confirm_delete = false;
         let values = [
             (&self.form.name, niche.name.clone()),
-            (&self.form.description, niche.description.clone().unwrap_or_default()),
+            (
+                &self.form.description,
+                niche.description.clone().unwrap_or_default(),
+            ),
             (&self.form.keywords, niche.topic_keywords.join(", ")),
             (&self.form.country, niche.target_country.clone()),
             (&self.form.tone, niche.tone_style.clone()),
             (&self.form.hashtags, niche.default_hashtags.join(" ")),
             (&self.form.max_hashtags, niche.max_hashtags.to_string()),
-            (&self.form.source_label, niche.source_attribution_label.clone()),
+            (
+                &self.form.source_label,
+                niche.source_attribution_label.clone(),
+            ),
         ];
         for (input, value) in values {
             input.update(cx, |state, cx| state.set_value(value, window, cx));
@@ -447,24 +462,28 @@ impl Render for NicheEditor {
                     })),
             );
 
-        let posting_languages = h_flex().gap_1().flex_wrap().children(
-            LANGUAGES.iter().enumerate().map(|(ix, lang)| {
-                let code = lang.code;
-                Button::new(("post-lang", ix))
-                    .xsmall()
-                    .selected(i18n::language(&self.target_language).map(|l| l.code) == Some(code))
-                    // GPUI has no bidi layout, so right-to-left native names would draw reversed.
-                    .label(if lang.rtl || lang.native == lang.name {
-                        lang.name.to_string()
-                    } else {
-                        format!("{} · {}", lang.name, lang.native)
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.target_language = code.to_string();
-                        cx.notify();
-                    }))
-            }),
-        );
+        let posting_languages =
+            h_flex()
+                .gap_1()
+                .flex_wrap()
+                .children(LANGUAGES.iter().enumerate().map(|(ix, lang)| {
+                    let code = lang.code;
+                    Button::new(("post-lang", ix))
+                        .xsmall()
+                        .selected(
+                            i18n::language(&self.target_language).map(|l| l.code) == Some(code),
+                        )
+                        // GPUI has no bidi layout, so right-to-left native names would draw reversed.
+                        .label(if lang.rtl || lang.native == lang.name {
+                            lang.name.to_string()
+                        } else {
+                            format!("{} · {}", lang.name, lang.native)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.target_language = code.to_string();
+                            cx.notify();
+                        }))
+                }));
 
         let fetch_languages = h_flex().gap_1().flex_wrap().children(
             LANGUAGES
@@ -498,7 +517,10 @@ impl Render for NicheEditor {
                 .child(right.flex_1())
         };
         let field = |title: &'static str, input: &Entity<InputState>, cx: &App| {
-            v_flex().gap_1().child(label(title, cx)).child(Input::new(input))
+            v_flex()
+                .gap_1()
+                .child(label(title, cx))
+                .child(Input::new(input))
         };
 
         let toggle = |id: &'static str, on: bool, text: &'static str| {
@@ -516,11 +538,15 @@ impl Render for NicheEditor {
                        append: bool,
                        cx: &mut Context<Self>| {
             let current = input.read(cx).value().to_string();
-            h_flex().gap_1().flex_wrap().children(options.into_iter().enumerate().map(
-                |(ix, (text, value))| {
+            h_flex()
+                .gap_1()
+                .flex_wrap()
+                .children(options.into_iter().enumerate().map(|(ix, (text, value))| {
                     let input = input.clone();
                     let selected = if append {
-                        current.split_whitespace().any(|t| t.eq_ignore_ascii_case(&value))
+                        current
+                            .split_whitespace()
+                            .any(|t| t.eq_ignore_ascii_case(&value))
                     } else {
                         current.trim().eq_ignore_ascii_case(&value)
                     };
@@ -535,7 +561,10 @@ impl Render for NicheEditor {
                                 let now = state.value().to_string();
                                 let next = if !append {
                                     value
-                                } else if now.split_whitespace().any(|t| t.eq_ignore_ascii_case(&value)) {
+                                } else if now
+                                    .split_whitespace()
+                                    .any(|t| t.eq_ignore_ascii_case(&value))
+                                {
                                     now.split_whitespace()
                                         .filter(|t| !t.eq_ignore_ascii_case(&value))
                                         .collect::<Vec<_>>()
@@ -547,15 +576,20 @@ impl Render for NicheEditor {
                             });
                             cx.notify();
                         }))
-                },
-            ))
+                }))
         };
 
-        let mut countries: Vec<(String, String)> = crate::i18n::edition_countries(&self.target_language)
-            .into_iter()
-            .chain([("BD", "Bangladesh"), ("IN", "India"), ("US", "United States"), ("GB", "United Kingdom")])
-            .map(|(code, name)| (format!("{name} ({code})"), code.to_string()))
-            .collect();
+        let mut countries: Vec<(String, String)> =
+            crate::i18n::edition_countries(&self.target_language)
+                .into_iter()
+                .chain([
+                    ("BD", "Bangladesh"),
+                    ("IN", "India"),
+                    ("US", "United States"),
+                    ("GB", "United Kingdom"),
+                ])
+                .map(|(code, name)| (format!("{name} ({code})"), code.to_string()))
+                .collect();
         countries.dedup_by(|a, b| a.1 == b.1);
         let mut seen = std::collections::HashSet::new();
         countries.retain(|c| seen.insert(c.1.clone()));
@@ -591,7 +625,9 @@ impl Render for NicheEditor {
                     .split_whitespace()
                     .map(|w| {
                         let mut c = w.chars();
-                        c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default()
+                        c.next()
+                            .map(|f| f.to_uppercase().chain(c).collect::<String>())
+                            .unwrap_or_default()
                     })
                     .collect::<String>()
                     .chars()
@@ -671,7 +707,11 @@ impl Render for NicheEditor {
                 Button::new("niche-save")
                     .primary()
                     .icon(IconName::Check)
-                    .label(if editing { "Save Niche" } else { "Create Niche" })
+                    .label(if editing {
+                        "Save Niche"
+                    } else {
+                        "Create Niche"
+                    })
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             )
             .when(editing, |row| {
@@ -688,7 +728,11 @@ impl Render for NicheEditor {
                     Button::new("niche-delete")
                         .danger()
                         .icon(IconName::Delete)
-                        .label(if self.confirm_delete { "Confirm Delete" } else { "Delete" })
+                        .label(if self.confirm_delete {
+                            "Confirm Delete"
+                        } else {
+                            "Delete"
+                        })
                         .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
                 )
             });

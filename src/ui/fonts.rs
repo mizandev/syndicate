@@ -187,7 +187,11 @@ impl FontPicker {
 
     fn use_installed(&mut self, cx: &mut Context<Self>) {
         let typed = self.typed(cx);
-        match self.installed.iter().find(|n| n.eq_ignore_ascii_case(&typed)) {
+        match self
+            .installed
+            .iter()
+            .find(|n| n.eq_ignore_ascii_case(&typed))
+        {
             Some(name) => {
                 let name = name.clone();
                 self.pick(FontSpec::System(name.clone()), format!("Using {name}."), cx);
@@ -225,7 +229,10 @@ impl FontPicker {
                         register_files(&files, cx);
                         this.pick(
                             FontSpec::Google(family.clone()),
-                            format!("Downloaded {family} ({} weights) and switched to it.", files.len()),
+                            format!(
+                                "Downloaded {family} ({} weights) and switched to it.",
+                                files.len()
+                            ),
                             cx,
                         );
                     }
@@ -260,7 +267,12 @@ impl Render for FontPicker {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Now using:"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Now using:"),
+                    )
                     .child(
                         div()
                             .text_sm()
@@ -271,8 +283,8 @@ impl Render for FontPicker {
             )
             .child(Input::new(&self.query).small())
             .when(!suggestions.is_empty(), |this| {
-                this.child(h_flex().gap_1().flex_wrap().children(suggestions.into_iter().enumerate().map(
-                    |(ix, name)| {
+                this.child(h_flex().gap_1().flex_wrap().children(
+                    suggestions.into_iter().enumerate().map(|(ix, name)| {
                         let pick = name.clone();
                         Button::new(("font-suggestion", ix))
                             .xsmall()
@@ -283,8 +295,8 @@ impl Render for FontPicker {
                                 let spec = FontSpec::System(pick.clone());
                                 this.pick(spec, format!("Using {pick}."), cx);
                             }))
-                    },
-                )))
+                    }),
+                ))
             })
             .child(
                 h_flex()
@@ -301,7 +313,11 @@ impl Render for FontPicker {
                         Button::new("font-download")
                             .xsmall()
                             .icon(IconName::Globe)
-                            .label(if self.downloading { "Downloading..." } else { "Get from Google Fonts" })
+                            .label(if self.downloading {
+                                "Downloading..."
+                            } else {
+                                "Get from Google Fonts"
+                            })
                             .disabled(self.downloading)
                             .on_click(cx.listener(|this, _, _, cx| this.download(cx))),
                     )
@@ -318,7 +334,12 @@ impl Render for FontPicker {
                     ),
             )
             .when_some(self.note.clone(), |this, note| {
-                this.child(div().text_xs().text_color(cx.theme().muted_foreground).child(note))
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(note),
+                )
             })
     }
 }

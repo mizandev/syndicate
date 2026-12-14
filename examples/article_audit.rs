@@ -78,7 +78,14 @@ async fn fetch_missing() {
         let rendered = dir.join("rendered").join(format!("{name}.html"));
         if !rendered.exists() {
             let out = tokio::process::Command::new(&browser)
-                .args(["--headless", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=10000", "--dump-dom", &url])
+                .args([
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-sandbox",
+                    "--virtual-time-budget=10000",
+                    "--dump-dom",
+                    &url,
+                ])
                 .output()
                 .await
                 .unwrap();
@@ -98,9 +105,15 @@ fn norm(s: &str) -> String {
 /// Editorial footers that are inside the body container but are not the story.
 fn is_footer_noise(p: &str) -> bool {
     let l = p.to_lowercase();
-    ["guidelines for submission", "all rights reserved", "সর্বস্বত্ব সংরক্ষিত", "আরও পড়ুন", "follow us on"]
-        .iter()
-        .any(|n| l.contains(n))
+    [
+        "guidelines for submission",
+        "all rights reserved",
+        "সর্বস্বত্ব সংরক্ষিত",
+        "আরও পড়ুন",
+        "follow us on",
+    ]
+    .iter()
+    .any(|n| l.contains(n))
 }
 
 struct Truth {
@@ -114,7 +127,12 @@ fn truth(html: &str, body: &str) -> Truth {
     use scraper::{Html, Selector};
     let doc = Html::parse_document(html);
     let sel = |q: &str| Selector::parse(q).unwrap();
-    let meta = |q: &str| doc.select(&sel(q)).next().and_then(|e| e.value().attr("content")).map(|v| v.replace("&amp;", "&"));
+    let meta = |q: &str| {
+        doc.select(&sel(q))
+            .next()
+            .and_then(|e| e.value().attr("content"))
+            .map(|v| v.replace("&amp;", "&"))
+    };
     let mut titles: Vec<String> = doc
         .select(&sel("h1"))
         .map(|e| norm(&e.text().collect::<String>()))
@@ -130,7 +148,11 @@ fn truth(html: &str, body: &str) -> Truth {
             }
         }
     }
-    Truth { titles, og_image: meta("meta[property='og:image']"), paragraphs }
+    Truth {
+        titles,
+        og_image: meta("meta[property='og:image']"),
+        paragraphs,
+    }
 }
 
 struct Score {
@@ -148,7 +170,10 @@ impl Score {
 
 fn score(t: &Truth, photo: Option<&str>, got: &syndicate::extraction::ExtractedArticle) -> Score {
     let title = got.title.as_deref().map(norm).unwrap_or_default();
-    let title_ok = !title.is_empty() && t.titles.iter().any(|w| *w == title || w.starts_with(&title));
+    let title_ok = !title.is_empty()
+        && t.titles
+            .iter()
+            .any(|w| *w == title || w.starts_with(&title));
     let image_ok = match (photo, &got.lead_image) {
         (Some(want), Some(have)) => have.contains(want),
         (None, _) => true,
@@ -156,7 +181,12 @@ fn score(t: &Truth, photo: Option<&str>, got: &syndicate::extraction::ExtractedA
     };
     let text = norm(&got.article_text);
     let total: usize = t.paragraphs.iter().map(|p| p.len()).sum();
-    let found: usize = t.paragraphs.iter().filter(|p| text.contains(p.as_str())).map(|p| p.len()).sum();
+    let found: usize = t
+        .paragraphs
+        .iter()
+        .filter(|p| text.contains(p.as_str()))
+        .map(|p| p.len())
+        .sum();
     let mut rest = text.clone();
     for p in &t.paragraphs {
         rest = rest.replacen(p.as_str(), " ", 1);
@@ -165,26 +195,47 @@ fn score(t: &Truth, photo: Option<&str>, got: &syndicate::extraction::ExtractedA
     Score {
         title: title_ok as u8 as f64,
         image: image_ok as u8 as f64,
-        recall: if total == 0 { 0.0 } else { found as f64 / total as f64 },
-        clean: if text.is_empty() { 0.0 } else { 1.0 - (noise as f64 / text.len() as f64).min(1.0) },
+        recall: if total == 0 {
+            0.0
+        } else {
+            found as f64 / total as f64
+        },
+        clean: if text.is_empty() {
+            0.0
+        } else {
+            1.0 - (noise as f64 / text.len() as f64).min(1.0)
+        },
     }
 }
 
 fn audit(verbose: bool) {
     let dir = fixture_dir();
-    println!("{:<18} {:>6} {:>6} {:>7} {:>6} {:>6}", "site", "title", "image", "recall", "clean", "SCORE");
+    println!(
+        "{:<18} {:>6} {:>6} {:>7} {:>6} {:>6}",
+        "site", "title", "image", "recall", "clean", "SCORE"
+    );
     let mut sum = 0.0;
     let mut n = 0;
     for site in read_sites() {
         let Some(body) = &site.body else {
-            println!("{:<18} blocked by a bot check; the app reports it instead of guessing", site.name);
+            println!(
+                "{:<18} blocked by a bot check; the app reports it instead of guessing",
+                site.name
+            );
             continue;
         };
-        let read = |kind: &str| std::fs::read_to_string(dir.join(kind).join(format!("{}.html", site.name))).unwrap_or_default();
+        let read = |kind: &str| {
+            std::fs::read_to_string(dir.join(kind).join(format!("{}.html", site.name)))
+                .unwrap_or_default()
+        };
         let (raw, rendered) = (read("raw"), read("rendered"));
         let t = truth(&rendered, body);
         // The app parses the plain response, and the browser copy only when that is blocked.
-        let input = if syndicate::fetcher::is_waf_challenge(&raw) || raw.is_empty() { &rendered } else { &raw };
+        let input = if syndicate::fetcher::is_waf_challenge(&raw) || raw.is_empty() {
+            &rendered
+        } else {
+            &raw
+        };
         let got = syndicate::extraction::extract_article(input, &site.url).unwrap_or_default();
         let s = score(&t, site.photo.as_deref(), &got);
         let total = s.total();
@@ -192,11 +243,22 @@ fn audit(verbose: bool) {
         n += 1;
         println!(
             "{:<18} {:>6.0} {:>6.0} {:>6.0}% {:>5.0}% {:>6.0}",
-            site.name, s.title * 100.0, s.image * 100.0, s.recall * 100.0, s.clean * 100.0, total
+            site.name,
+            s.title * 100.0,
+            s.image * 100.0,
+            s.recall * 100.0,
+            s.clean * 100.0,
+            total
         );
         if verbose {
-            println!("   want title: {:?}\n   got  title: {:?}", t.titles, got.title);
-            println!("   want photo: {:?} (og:image {:?})\n   got  photo: {:?}", site.photo, t.og_image, got.lead_image);
+            println!(
+                "   want title: {:?}\n   got  title: {:?}",
+                t.titles, got.title
+            );
+            println!(
+                "   want photo: {:?} (og:image {:?})\n   got  photo: {:?}",
+                site.photo, t.og_image, got.lead_image
+            );
             let text = norm(&got.article_text);
             for p in t.paragraphs.iter().filter(|p| !text.contains(p.as_str())) {
                 println!("   missing: {}", p.chars().take(90).collect::<String>());
@@ -205,7 +267,10 @@ fn audit(verbose: bool) {
             for p in &t.paragraphs {
                 rest = rest.replacen(p.as_str(), " | ", 1);
             }
-            println!("   extra: {}", norm(&rest).chars().take(600).collect::<String>());
+            println!(
+                "   extra: {}",
+                norm(&rest).chars().take(600).collect::<String>()
+            );
         }
     }
     println!("average {:.0} over {n} sites", sum / n.max(1) as f64);
@@ -217,7 +282,11 @@ async fn main() {
     // `--url <address>`: fetch one live page the way the app does and show what it gets.
     if let Some(i) = args.iter().position(|a| a == "--url") {
         let url = &args[i + 1];
-        let client = reqwest::Client::builder().gzip(true).brotli(true).build().unwrap();
+        let client = reqwest::Client::builder()
+            .gzip(true)
+            .brotli(true)
+            .build()
+            .unwrap();
         let (fetched, article) = syndicate::ingestion::fetch_article(&client, url, None).await;
         println!("via {} (HTTP {})", fetched.tier_used, fetched.status);
         match article {

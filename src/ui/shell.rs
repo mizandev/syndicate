@@ -77,7 +77,8 @@ impl SyndicateShell {
                 .placeholder("Paste API key (stored encrypted)")
         });
         let key_account_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Cloudflare account ID (optional, looked up for you)")
+            InputState::new(window, cx)
+                .placeholder("Cloudflare account ID (optional, looked up for you)")
         });
 
         let page_token_input = cx.new(|cx| {
@@ -124,9 +125,13 @@ impl SyndicateShell {
         let draft_sub = cx.subscribe(&draft_editor, |this, _, event, cx| {
             use crate::ui::draft_editor::DraftEvent;
             match event {
-                DraftEvent::Approve(id) => {
-                    this.set_draft_status(*id, DraftStatus::Approved, None, "Approved. It will be posted in the next posting slot, or click Publish Now.", cx)
-                }
+                DraftEvent::Approve(id) => this.set_draft_status(
+                    *id,
+                    DraftStatus::Approved,
+                    None,
+                    "Approved. It will be posted in the next posting slot, or click Publish Now.",
+                    cx,
+                ),
                 DraftEvent::Reject(id) => this.set_draft_status(
                     *id,
                     DraftStatus::Rejected,
@@ -139,13 +144,19 @@ impl SyndicateShell {
             }
         });
         let key_setup = {
-            let (db, master_key, runtime) =
-                (core.db.clone(), core.master_key.clone(), core.runtime.handle().clone());
+            let (db, master_key, runtime) = (
+                core.db.clone(),
+                core.master_key.clone(),
+                core.runtime.handle().clone(),
+            );
             cx.new(|_| crate::ui::key_setup::KeySetup::new(db, master_key, runtime))
         };
         let facebook_setup = {
-            let (db, master_key, runtime) =
-                (core.db.clone(), core.master_key.clone(), core.runtime.handle().clone());
+            let (db, master_key, runtime) = (
+                core.db.clone(),
+                core.master_key.clone(),
+                core.runtime.handle().clone(),
+            );
             cx.new(|_| crate::ui::facebook_setup::FacebookSetup::new(db, master_key, runtime))
         };
         let fb_sub = cx.subscribe(
@@ -257,7 +268,8 @@ impl SyndicateShell {
             }
             match crate::media::cache::cached_article_image(&data_dir, &url) {
                 Some(path) => {
-                    self.article_images.insert(url, crate::media::cache::CachedImage::load(path));
+                    self.article_images
+                        .insert(url, crate::media::cache::CachedImage::load(path));
                 }
                 None => wanted.push(url),
             }
@@ -275,7 +287,9 @@ impl SyndicateShell {
                     for url in wanted {
                         let (client, data_dir) = (client.clone(), data_dir.clone());
                         set.spawn(async move {
-                            let got = crate::media::cache::fetch_article_image(&client, &data_dir, &url).await;
+                            let got =
+                                crate::media::cache::fetch_article_image(&client, &data_dir, &url)
+                                    .await;
                             (url, got.ok().map(crate::media::cache::CachedImage::load))
                         });
                     }
@@ -345,7 +359,10 @@ impl SyndicateShell {
                 this.rereading_article = None;
                 this.status_note = Some(match result {
                     Ok(Ok(true)) => "Article read again with the current reader.".into(),
-                    Ok(Ok(false)) => "The page was read but no story text was found. Open the source to read it.".into(),
+                    Ok(Ok(false)) => {
+                        "The page was read but no story text was found. Open the source to read it."
+                            .into()
+                    }
                     Ok(Err(e)) => format!("Could not read the article again: {e:#}").into(),
                     Err(e) => format!("Reading failed: {e}").into(),
                 });
@@ -518,7 +535,9 @@ impl SyndicateShell {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = runtime
-                .spawn(crate::publisher::connect::connect_token(db, master_key, niche_id, token))
+                .spawn(crate::publisher::connect::connect_token(
+                    db, master_key, niche_id, token,
+                ))
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.page_task_running = false;
@@ -526,7 +545,11 @@ impl SyndicateShell {
                     Ok(Ok(done)) => format!(
                         "Connected {}.{}",
                         done.pages.join(", "),
-                        if done.long_lived { " These Page tokens have no expiry date." } else { "" }
+                        if done.long_lived {
+                            " These Page tokens have no expiry date."
+                        } else {
+                            ""
+                        }
                     ),
                     Ok(Err(error)) => format!("Could not connect Page: {error:#}"),
                     Err(error) => format!("Page task failed: {error}"),
@@ -656,11 +679,17 @@ impl SyndicateShell {
             ext.as_ref(),
         ) {
             Ok(_) => {
-                for input in [&self.key_name_input, &self.key_value_input, &self.key_account_input] {
+                for input in [
+                    &self.key_name_input,
+                    &self.key_value_input,
+                    &self.key_account_input,
+                ] {
                     input.update(cx, |state, cx| state.set_value("", window, cx));
                 }
                 self.refresh_snapshot(cx);
-                self.status_note = Some(format!("Saved {} key \"{label}\" (encrypted).", provider.as_str()).into());
+                self.status_note = Some(
+                    format!("Saved {} key \"{label}\" (encrypted).", provider.as_str()).into(),
+                );
             }
             Err(error) => self.status_note = Some(format!("Could not save key: {error}").into()),
         }

@@ -135,7 +135,10 @@ mod tests {
         assert!(family.starts_with("'UN Bangla', 'Syndicate Latin'"));
 
         // A chosen font goes ahead of the bundled ones.
-        let custom = CustomFont { family: "Hind Siliguri".into(), files: Vec::new() };
+        let custom = CustomFont {
+            family: "Hind Siliguri".into(),
+            files: Vec::new(),
+        };
         let (_, family) = card_font_css("ঢাকা", Some(&custom));
         assert!(family.starts_with("'Hind Siliguri', 'UN Bangla'"));
     }

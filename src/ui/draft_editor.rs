@@ -211,7 +211,8 @@ impl DraftEditor {
         self.rendering = true;
         self.note = Some("Rendering the card with your local browser...".into());
         cx.notify();
-        let (db, data_dir, runtime) = (self.db.clone(), self.data_dir.clone(), self.runtime.clone());
+        let (db, data_dir, runtime) =
+            (self.db.clone(), self.data_dir.clone(), self.runtime.clone());
         cx.spawn(async move |this, cx| {
             let result = runtime
                 .spawn(async move {
@@ -290,7 +291,13 @@ impl Render for DraftEditor {
                 )
             })
             .when(
-                matches!(status, DraftStatus::New | DraftStatus::Drafted | DraftStatus::Rejected | DraftStatus::DeadLetter),
+                matches!(
+                    status,
+                    DraftStatus::New
+                        | DraftStatus::Drafted
+                        | DraftStatus::Rejected
+                        | DraftStatus::DeadLetter
+                ),
                 |row| {
                     row.child(
                         Button::new("draft-approve")
@@ -301,27 +308,41 @@ impl Render for DraftEditor {
                                 DraftStatus::DeadLetter => "Approve Again",
                                 _ => "Approve",
                             })
-                            .on_click(cx.listener(|this, _, _, cx| this.act(DraftEvent::Approve, cx))),
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.act(DraftEvent::Approve, cx)),
+                            ),
                     )
                 },
             )
-            .when(matches!(status, DraftStatus::Approved | DraftStatus::Publishing), |row| {
-                row.child(
-                    Button::new("draft-publish")
-                        .small()
-                        .primary()
-                        .icon(IconName::Globe)
-                        .label(if self.publishing == Some(draft.id) || status == DraftStatus::Publishing {
-                            "Publishing..."
-                        } else {
-                            "Publish Now"
-                        })
-                        .disabled(busy || status == DraftStatus::Publishing)
-                        .on_click(cx.listener(|this, _, _, cx| this.act(DraftEvent::Publish, cx))),
-                )
-            })
             .when(
-                !matches!(status, DraftStatus::Publishing | DraftStatus::Published | DraftStatus::Rejected),
+                matches!(status, DraftStatus::Approved | DraftStatus::Publishing),
+                |row| {
+                    row.child(
+                        Button::new("draft-publish")
+                            .small()
+                            .primary()
+                            .icon(IconName::Globe)
+                            .label(
+                                if self.publishing == Some(draft.id)
+                                    || status == DraftStatus::Publishing
+                                {
+                                    "Publishing..."
+                                } else {
+                                    "Publish Now"
+                                },
+                            )
+                            .disabled(busy || status == DraftStatus::Publishing)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.act(DraftEvent::Publish, cx)),
+                            ),
+                    )
+                },
+            )
+            .when(
+                !matches!(
+                    status,
+                    DraftStatus::Publishing | DraftStatus::Published | DraftStatus::Rejected
+                ),
                 |row| {
                     row.child(
                         Button::new("draft-reject")
@@ -329,13 +350,19 @@ impl Render for DraftEditor {
                             .ghost()
                             .icon(IconName::CircleX)
                             .label("Reject")
-                            .on_click(cx.listener(|this, _, _, cx| this.act(DraftEvent::Reject, cx))),
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.act(DraftEvent::Reject, cx)),
+                            ),
                     )
                 },
             );
 
         let content_font = crate::ui::fonts::font_for(
-            &format!("{}{}", self.headline.read(cx).value(), self.body.read(cx).value()),
+            &format!(
+                "{}{}",
+                self.headline.read(cx).value(),
+                self.body.read(cx).value()
+            ),
             cx,
         );
         let editor = v_flex()
@@ -412,7 +439,11 @@ impl Render for DraftEditor {
                 Button::new("draft-render-card")
                     .small()
                     .icon(IconName::Eye)
-                    .label(if self.rendering { "Rendering..." } else { "Preview Card" })
+                    .label(if self.rendering {
+                        "Rendering..."
+                    } else {
+                        "Preview Card"
+                    })
                     .disabled(self.rendering)
                     .on_click(cx.listener(|this, _, _, cx| this.render_card(cx))),
             );

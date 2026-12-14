@@ -126,7 +126,10 @@ pub async fn fetch_page_identity(
         bail!("Facebook rejected the token (HTTP {status}): {msg}");
     }
     Ok(PageIdentity {
-        id: body["id"].as_str().context("Graph /me reply missing id")?.to_string(),
+        id: body["id"]
+            .as_str()
+            .context("Graph /me reply missing id")?
+            .to_string(),
         name: body["name"].as_str().unwrap_or("Facebook Page").to_string(),
     })
 }
