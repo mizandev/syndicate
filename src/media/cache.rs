@@ -18,6 +18,26 @@ fn stem(url: &str) -> String {
         .collect()
 }
 
+/// A saved photo and its width-to-height ratio, so the app can size it without
+/// stretching or centring it.
+#[derive(Clone, Debug)]
+pub struct CachedImage {
+    pub path: PathBuf,
+    pub aspect: f32,
+}
+
+impl CachedImage {
+    pub fn load(path: PathBuf) -> Self {
+        let aspect = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| super::parse_image_dimensions(&bytes))
+            .map(|d| d.aspect_ratio())
+            .filter(|a| a.is_finite() && *a > 0.2 && *a < 5.0)
+            .unwrap_or(16.0 / 9.0);
+        Self { path, aspect }
+    }
+}
+
 pub fn article_image_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("media").join("articles")
 }

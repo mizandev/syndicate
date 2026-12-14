@@ -1,7 +1,7 @@
 # Rust build artifacts
 /target/
 **/*.rs.bk
-Cargo.lock
+# Cargo.lock is committed: Syndicate is an app, so builds should be repeatable.
 
 # Local SQLite databases & journals
 *.db

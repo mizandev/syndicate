@@ -456,7 +456,7 @@ pub fn render_niches_and_feeds(
     on_select_article: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
     on_open_article: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
     on_reread_article: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
-    article_images: &std::collections::HashMap<String, std::path::PathBuf>,
+    article_images: &std::collections::HashMap<String, crate::media::cache::CachedImage>,
     rereading_article: Option<i64>,
     selected_article_id: Option<i64>,
     ingestion_running: bool,
@@ -550,9 +550,9 @@ pub fn render_niches_and_feeds(
                         .items_start()
                         .cursor_pointer()
                         .on_click(move |_, window, cx| toggle(article_id, window, cx))
-                        .when_some(image.clone().filter(|_| !selected), |this, path| {
+                        .when_some(image.clone().filter(|_| !selected), |this, photo| {
                             this.child(
-                                img(path)
+                                img(photo.path)
                                     .flex_none()
                                     .w(px(132.))
                                     .h(px(84.))
@@ -607,13 +607,16 @@ pub fn render_niches_and_feeds(
                         .bg(if selected { cx.theme().background } else { cx.theme().group_box })
                         .child(header)
                         .when(selected, |this| {
-                            this.when_some(image, |this, path| {
+                            this.when_some(image, |this, photo| {
+                                // Sized from the photo's own shape and kept to the left.
+                                let height = 340.0_f32.min(720.0 / photo.aspect);
                                 this.child(
-                                    img(path)
-                                        .w_full()
-                                        .h(px(340.))
+                                    img(photo.path)
+                                        .w(px(height * photo.aspect))
+                                        .h(px(height))
+                                        .max_w_full()
                                         .rounded(cx.theme().radius)
-                                        .object_fit(ObjectFit::Contain),
+                                        .object_fit(ObjectFit::Cover),
                                 )
                             })
                             .when(rereading, |this| {

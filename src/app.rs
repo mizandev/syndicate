@@ -102,6 +102,11 @@ impl SyndicateCore {
             master_key_source,
             pipeline_lock: Arc::new(tokio::sync::Mutex::new(())),
         };
+        let imported = crate::dev_env::import_secrets(&core.db, &core.master_key);
+        if !imported.is_empty() {
+            tracing::info!(?imported, "stored development keys from .env");
+        }
+        crate::dev_env::connect_facebook_token(&core.runtime, core.db.clone(), core.master_key.clone());
         crate::scheduler::spawn(
             &core.runtime,
             crate::scheduler::SchedulerDeps {
@@ -132,10 +137,7 @@ impl SyndicateCore {
             search_terms: self.niches_search_terms(),
             drafts: self.db.list_review_queue(50).unwrap_or_default(),
             pages: self.db.list_facebook_pages().unwrap_or_default(),
-            articles: self
-                .db
-                .list_canonical_articles(usize::MAX)
-                .unwrap_or_default(),
+            articles: newest_first(self.db.list_canonical_articles(usize::MAX).unwrap_or_default()),
             ai_keys: self.db.list_ai_key_summaries().unwrap_or_default(),
             rewrite_chain: crate::ai::effective_chain(
                 &self
@@ -196,6 +198,22 @@ pub struct AppSnapshot {
 
 /// `SYNDICATE_DATA_DIR` points the app at another data folder (a demo or test profile);
 /// otherwise data lives in `%LOCALAPPDATA%/syndicate/Syndicate/data`.
+/// Newest story first, by its publish time; the time it was saved stands in when the
+/// publish time is missing.
+fn newest_first(mut articles: Vec<crate::domain::CanonicalArticle>) -> Vec<crate::domain::CanonicalArticle> {
+    use crate::ingestion::dates::sort_timestamp;
+    articles.sort_by_cached_key(|a| {
+        let when = a
+            .published_at
+            .as_deref()
+            .and_then(sort_timestamp)
+            .or_else(|| sort_timestamp(&a.created_at).map(|t| t + 6 * 3600))
+            .unwrap_or(0);
+        std::cmp::Reverse(when)
+    });
+    articles
+}
+
 fn resolve_data_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("SYNDICATE_DATA_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);

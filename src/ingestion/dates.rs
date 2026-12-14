@@ -13,6 +13,15 @@ pub enum Parsed {
     Local(NaiveDateTime),
 }
 
+/// Seconds since 1970 for sorting. Times without a zone are read as Bangladesh time
+/// (+06:00), close enough for ordering a list.
+pub fn sort_timestamp(raw: &str) -> Option<i64> {
+    match parse(raw)? {
+        Parsed::Zoned(d) => Some(d.timestamp()),
+        Parsed::Local(n) => Some(n.and_utc().timestamp() - 6 * 3600),
+    }
+}
+
 pub fn parse(raw: &str) -> Option<Parsed> {
     let raw = raw.trim();
     if raw.is_empty() {

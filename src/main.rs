@@ -10,6 +10,8 @@ use tracing_subscriber::EnvFilter;
 use syndicate::ui::SyndicateShell;
 
 fn main() {
+    // Debug builds pick up development settings and keys from .env.
+    syndicate::dev_env::load();
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .init();

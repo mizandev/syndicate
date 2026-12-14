@@ -942,6 +942,15 @@ impl Database {
     }
 
     /// Pauses or resumes an AI key without deleting it.
+    /// Removes a provider's keys whose label starts with `prefix` (the `.env` copies).
+    pub fn delete_ai_secrets_with_prefix(&self, provider: LlmProvider, prefix: &str) -> Result<usize> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        Ok(conn.execute(
+            "DELETE FROM system_secrets WHERE provider = ?1 AND substr(secret_name, 1, length(?2)) = ?2",
+            params![provider.as_str(), prefix],
+        )?)
+    }
+
     pub fn set_ai_secret_active(&self, secret_id: i64, active: bool) -> Result<bool> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         Ok(conn.execute(
@@ -1463,6 +1472,28 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn env_key_copies_are_replaced_and_facebook_app_round_trips() {
+        let db = Database::open_in_memory().expect("open memory db");
+        let mk = "test-master-key-test-master-key-1";
+        db.save_ai_secret(LlmProvider::Groq, "env-groq-1", "gsk_old", mk, None).unwrap();
+        db.save_ai_secret(LlmProvider::Groq, "personal", "gsk_mine", mk, None).unwrap();
+        assert_eq!(db.delete_ai_secrets_with_prefix(LlmProvider::Groq, "env-").unwrap(), 1);
+        let left: Vec<_> = db.list_ai_key_summaries().unwrap().into_iter().map(|k| k.secret_name).collect();
+        assert_eq!(left, vec!["personal".to_string()]);
+
+        assert_eq!(db.facebook_app(mk).unwrap(), None);
+        db.save_facebook_app("1234567890123456", "0123456789abcdef0123456789abcdef", mk).unwrap();
+        db.save_facebook_app("6543210987654321", "fedcba9876543210fedcba9876543210", mk).unwrap();
+        assert_eq!(db.facebook_app_id().unwrap().as_deref(), Some("6543210987654321"));
+        assert_eq!(
+            db.facebook_app(mk).unwrap(),
+            Some(("6543210987654321".to_string(), "fedcba9876543210fedcba9876543210".to_string()))
+        );
+        // The Meta app is not an AI key.
+        assert_eq!(db.list_ai_key_summaries().unwrap().len(), 1);
+    }
 
     #[test]
     fn initializes_schema_and_seeds() {

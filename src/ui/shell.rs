@@ -43,7 +43,7 @@ pub struct SyndicateShell {
     article_query: Entity<InputState>,
     article_page: usize,
     /// Article photo URL -> its copy on this PC.
-    article_images: std::collections::HashMap<String, std::path::PathBuf>,
+    article_images: std::collections::HashMap<String, crate::media::cache::CachedImage>,
     /// Photo URLs that could not be fetched this session (not retried).
     failed_images: std::collections::HashSet<String>,
     images_loading: bool,
@@ -252,7 +252,7 @@ impl SyndicateShell {
             }
             match crate::media::cache::cached_article_image(&data_dir, &url) {
                 Some(path) => {
-                    self.article_images.insert(url, path);
+                    self.article_images.insert(url, crate::media::cache::CachedImage::load(path));
                 }
                 None => wanted.push(url),
             }
@@ -271,7 +271,7 @@ impl SyndicateShell {
                         let (client, data_dir) = (client.clone(), data_dir.clone());
                         set.spawn(async move {
                             let got = crate::media::cache::fetch_article_image(&client, &data_dir, &url).await;
-                            (url, got.ok())
+                            (url, got.ok().map(crate::media::cache::CachedImage::load))
                         });
                     }
                     let mut out = Vec::new();
