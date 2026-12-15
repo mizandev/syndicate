@@ -31,6 +31,11 @@ Core design architecture and migration mapping from `echosphere` live in [docs/A
 - Format with `cargo fmt`; CI (`.github/workflows/ci.yml`) checks formatting, clippy and tests on Windows.
 - Do not work around bot checks or CAPTCHAs (e.g. Cloudflare challenges); report the site as unreachable.
 
+## Git
+- The user manages Git. Leave finished work as uncommitted changes in the working tree, and say which files changed.
+- Do not stage, commit, amend, stash, switch or create branches, merge, rebase, reset, discard changes, tag, push or open pull requests unless the user asks for that step in the current request. One request does not cover later ones.
+- Read-only commands (`git status`, `git diff`, `git log`, `git show`, `git blame`) are fine.
+
 ## Verification Commands
 ```powershell
 cargo fmt --all --check
