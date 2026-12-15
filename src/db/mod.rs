@@ -984,6 +984,14 @@ impl Database {
     /// Safe to call repeatedly, including for articles that were already saved.
     pub fn link_item_to_niche(&self, url_hash: &str, niche_id: &str, via: &str) -> Result<bool> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        // A story no niche kept (its site was blocked for the niche that found it) comes
+        // back when another niche finds it. One the user removed keeps its links.
+        conn.execute(
+            "UPDATE canonical_items SET removed_at = NULL
+             WHERE url_hash = ?1 AND removed_at IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM canonical_item_niches l WHERE l.canonical_item_id = canonical_items.id)",
+            params![url_hash],
+        )?;
         Ok(conn.execute(
             "INSERT OR IGNORE INTO canonical_item_niches (canonical_item_id, niche_id, discovered_via)
              SELECT id, ?2, ?3 FROM canonical_items WHERE url_hash = ?1",
@@ -2096,6 +2104,18 @@ mod tests {
         let kept = db.list_canonical_articles(100).unwrap()[0].id;
         assert!(db.remove_article(kept).unwrap());
         assert_eq!(count(&db), 0);
+        // Found again: the removed and the globally blocked stories stay out, the one only
+        // blocked for a niche comes back for whoever finds it.
+        for hash in ["b3", "b4"] {
+            db.link_item_to_niche(hash, &niche_id, "google_news")
+                .unwrap();
+        }
+        assert_eq!(count(&db), 0);
+        db.link_item_to_niche("b1", &niche_id, "google_news")
+            .unwrap();
+        assert_eq!(count(&db), 1);
+        db.remove_article(db.list_canonical_articles(1).unwrap()[0].id)
+            .unwrap();
         assert!(db.list_draft_candidates(&niche_id, 10).unwrap().is_empty());
         assert!(db.unblock_source(blocks[0].id).unwrap());
     }

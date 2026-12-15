@@ -48,6 +48,7 @@ pub struct SyndicateShell {
     draft_editor: Entity<crate::ui::draft_editor::DraftEditor>,
     article_query: Entity<InputState>,
     article_page: usize,
+    article_filter: views::ArticleFilter,
     block_menu: Option<i64>,
     /// Article photo URL -> its copy on this PC.
     article_images: std::collections::HashMap<String, crate::media::cache::CachedImage>,
@@ -251,6 +252,7 @@ impl SyndicateShell {
             draft_editor,
             article_query,
             article_page: 0,
+            article_filter: Default::default(),
             block_menu: None,
             article_images: Default::default(),
             failed_images: Default::default(),
@@ -374,10 +376,18 @@ impl SyndicateShell {
                 self.niche_editor
                     .update(cx, |editor, cx| editor.reload_blocks(cx));
             }
+            ArticleAction::Filter(filter) => {
+                self.article_filter = filter;
+                self.article_page = 0;
+            }
             ArticleAction::LoadMore => {
                 let query = self.article_query.read(cx).value().to_string();
-                let (_, _, page, pages) =
-                    views::visible_articles(&self.snapshot, &query, self.article_page);
+                let (_, _, page, pages) = views::visible_articles(
+                    &self.snapshot,
+                    &query,
+                    &self.article_filter,
+                    self.article_page,
+                );
                 if page + 1 >= pages {
                     return;
                 }
@@ -393,7 +403,12 @@ impl SyndicateShell {
             return;
         }
         let query = self.article_query.read(cx).value().to_string();
-        let (visible, ..) = views::visible_articles(&self.snapshot, &query, self.article_page);
+        let (visible, ..) = views::visible_articles(
+            &self.snapshot,
+            &query,
+            &self.article_filter,
+            self.article_page,
+        );
         let data_dir = self.core.data_dir.clone();
         let mut wanted = Vec::new();
         // Older saves may hold a site badge or logo instead of a photo.
@@ -516,7 +531,30 @@ impl SyndicateShell {
             return;
         }
         self.ingestion_running = true;
-        self.status_note = Some("Ingestion started. Fetching active feeds...".into());
+        self.status_note = Some(
+            "Searching. New stories appear in the Article Library as they are saved...".into(),
+        );
+        // Stories can be weeks old, so put what this search finds on top.
+        self.article_filter.newly_found_first = true;
+        self.article_page = 0;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(5))
+                    .await;
+                let running = this.update(cx, |this, cx| {
+                    if this.ingestion_running {
+                        this.snapshot.articles = this.core.articles();
+                        cx.notify();
+                    }
+                    this.ingestion_running
+                });
+                if !running.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
         let db = self.core.db.clone();
         let master_key = self.core.master_key.clone();
         let pool = self.core.ai_pool.clone();
@@ -547,6 +585,12 @@ impl SyndicateShell {
                             report.feeds_checked, report.items_seen, report.articles_saved, report.stories_merged,
                             report.duplicates_skipped, report.article_fetch_failures, report.feed_errors
                         );
+                        if !report.empty_searches.is_empty() {
+                            note.push_str(&format!(
+                                " Google News has no stories for {}; try other words, or the language's own alphabet.",
+                                report.empty_searches.join(", ")
+                            ));
+                        }
                         if report.blocked_skipped > 0 {
                             note.push_str(&format!(" Skipped {} stories from blocked sites.", report.blocked_skipped));
                         }
@@ -1266,6 +1310,7 @@ impl Render for SyndicateShell {
                                         &self.snapshot,
                                         self.niche_editor.clone().into_any_element(),
                                         &self.article_query,
+                                        &self.article_filter,
                                         self.article_page,
                                         self.block_menu,
                                         move |action, _, cx| {

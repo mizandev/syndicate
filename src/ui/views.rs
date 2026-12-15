@@ -388,6 +388,8 @@ pub enum ArticleAction {
         article_id: i64,
         niche_id: Option<String>,
     },
+    /// Narrow or reorder the list.
+    Filter(ArticleFilter),
     /// The end of the list is on screen: show more.
     LoadMore,
 }
@@ -401,24 +403,42 @@ pub fn article_site(article: &CanonicalArticle) -> (Option<String>, String) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// How the library list is narrowed and ordered.
+#[derive(Debug, Clone, Default)]
+pub struct ArticleFilter {
+    /// Only stories this niche's searches found.
+    pub niche_id: Option<String>,
+    /// Most recently saved first, instead of most recently published.
+    pub newly_found_first: bool,
+}
+
 /// Articles matching the library search (the first `page + 1` pages of them), the
 /// number matching, the page reached, and the page count.
 pub fn visible_articles<'a>(
     snapshot: &'a AppSnapshot,
     query: &str,
+    filter: &ArticleFilter,
     page: usize,
 ) -> (Vec<&'a CanonicalArticle>, usize, usize, usize) {
     let query = query.trim().to_lowercase();
-    let matching: Vec<&CanonicalArticle> = snapshot
+    let mut matching: Vec<&CanonicalArticle> = snapshot
         .articles
         .iter()
+        .filter(|a| {
+            filter
+                .niche_id
+                .as_ref()
+                .is_none_or(|id| a.niche_ids.contains(id))
+        })
         .filter(|a| {
             query.is_empty()
                 || a.title.to_lowercase().contains(&query)
                 || a.source_name.to_lowercase().contains(&query)
         })
         .collect();
+    if filter.newly_found_first {
+        matching.sort_by(|a, b| (&b.created_at, b.id).cmp(&(&a.created_at, a.id)));
+    }
     // `page` counts the extra pages loaded by scrolling; all loaded pages are shown.
     let pages = matching.len().div_ceil(ARTICLES_PER_PAGE).max(1);
     let page = page.min(pages - 1);
@@ -510,6 +530,7 @@ pub fn render_niches_and_feeds(
     snapshot: &AppSnapshot,
     niche_editor: AnyElement,
     article_query: &Entity<InputState>,
+    filter: &ArticleFilter,
     article_page: usize,
     block_menu: Option<i64>,
     on_action: impl Fn(ArticleAction, &mut Window, &mut App) + Clone + 'static,
@@ -524,7 +545,8 @@ pub fn render_niches_and_feeds(
     cx: &App,
 ) -> impl IntoElement {
     let query = article_query.read(cx).value().to_string();
-    let (visible, matching_len, page, pages) = visible_articles(snapshot, &query, article_page);
+    let (visible, matching_len, page, pages) =
+        visible_articles(snapshot, &query, filter, article_page);
     let shown = visible.len();
     let more = page + 1 < pages;
     let load_more = on_action.clone();
@@ -574,8 +596,40 @@ pub fn render_niches_and_feeds(
                                     snapshot.articles.len()
                                 )
                             },
+                        ))
+                        .children([(false, "Newest"), (true, "Newly Found")].into_iter().enumerate().map(
+                            |(ix, (found, label))| {
+                                let act = on_action.clone();
+                                let next = ArticleFilter { newly_found_first: found, ..filter.clone() };
+                                Button::new(("library-sort", ix))
+                                    .xsmall()
+                                    .selected(filter.newly_found_first == found)
+                                    .label(label)
+                                    .tooltip(if found { "Most recently saved first" } else { "Most recently published first" })
+                                    .on_click(move |_, window, cx| act(ArticleAction::Filter(next.clone()), window, cx))
+                            },
                         )),
                 )
+                .when(!snapshot.niches.is_empty(), |this| {
+                    let choices = std::iter::once((None, format!("All Niches ({})", snapshot.articles.len()))).chain(
+                        snapshot.niches.iter().map(|n| {
+                            let count = snapshot.articles.iter().filter(|a| a.niche_ids.contains(&n.id)).count();
+                            (Some(n.id.clone()), format!("{} ({count})", n.name))
+                        }),
+                    );
+                    this.child(h_flex().gap_1().flex_wrap().children(choices.enumerate().map(|(ix, (id, label))| {
+                        let act = on_action.clone();
+                        let next = ArticleFilter { niche_id: id, ..filter.clone() };
+                        Button::new(("library-niche", ix))
+                            .xsmall()
+                            .selected(filter.niche_id == next.niche_id)
+                            .label(label)
+                            .on_click(move |_, window, cx| act(ArticleAction::Filter(next.clone()), window, cx))
+                    })))
+                })
+                .when(matching_len == 0 && !snapshot.articles.is_empty(), |this| {
+                    this.child(note_text("No saved articles match. If a niche has none, click Search Now: the message at the top says which search terms found nothing and how many stories were skipped, and why.", cx))
+                })
                 .children(visible.into_iter().map(|article| {
                     let title = if article.title.trim().is_empty() { "Untitled article" } else { article.title.as_str() };
                     let article_id = article.id;

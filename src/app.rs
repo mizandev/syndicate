@@ -140,6 +140,18 @@ impl SyndicateCore {
             .collect()
     }
 
+    /// The whole article library, most recently published first.
+    pub fn articles(&self) -> Vec<CanonicalArticle> {
+        newest_first(
+            self.db
+                .list_canonical_articles(usize::MAX)
+                .unwrap_or_else(|error| {
+                    tracing::error!(error = %error, "could not read the article library");
+                    Vec::new()
+                }),
+        )
+    }
+
     pub fn snapshot(&self) -> AppSnapshot {
         AppSnapshot {
             metrics: self.db.overview_metrics().unwrap_or_default(),
@@ -148,11 +160,7 @@ impl SyndicateCore {
             search_terms: self.niches_search_terms(),
             drafts: self.db.list_review_queue(50).unwrap_or_default(),
             pages: self.db.list_facebook_pages().unwrap_or_default(),
-            articles: newest_first(
-                self.db
-                    .list_canonical_articles(usize::MAX)
-                    .unwrap_or_default(),
-            ),
+            articles: self.articles(),
             ai_keys: self.db.list_ai_key_summaries().unwrap_or_default(),
             rewrite_chain: crate::ai::effective_chain(
                 &self

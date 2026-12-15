@@ -206,7 +206,12 @@ then **Save Branding**. New posts use the saved design.
 ## 6. Daily use: find, write, review, publish
 
 1. **Search Now** (Overview or Niches & Feeds) fetches new stories. Saved articles appear in
-   the **Article Library**, which you can search; more load as you scroll down. Each card shows the
+   the **Article Library**, which you can search; more load as you scroll down.
+   The niche buttons above the list show one niche's stories, with a count. **Newest** sorts
+   by publish date, **Newly Found** by when Syndicate saved them; a search switches to
+   Newly Found and adds stories as it saves them. When it ends, the message at the top names
+   any search term Google News has no stories for (romanised Bengali such as
+   "niyog banijya" usually finds nothing; write it in Bengali). Each card shows the
    story's photo and the first lines of text. Click anywhere on a card (or **Read
    Article**) to open the full story inside that card, with its photo, paragraphs,
    subheadings, lists and quotes; click again or **Close Article** to fold it. Stories

@@ -133,6 +133,9 @@ pub struct IngestionReport {
     /// Searches in another language skipped because the term has no translation yet.
     #[serde(default)]
     pub searches_untranslated: usize,
+    /// Searches Google News answered with no stories at all, as `"words" (language)`.
+    #[serde(default)]
+    pub empty_searches: Vec<String>,
     /// Active terms that can't be searched: their language has no Google News edition
     /// and nothing else is searched for them.
     #[serde(default)]
@@ -175,6 +178,7 @@ pub async fn run_ingestion_once(
                 report.terms_unsearchable += 1;
             }
             for search in searches {
+                let (seen, errors) = (report.items_seen, report.feed_errors);
                 ingest_feed(
                     db,
                     &client,
@@ -188,6 +192,13 @@ pub async fn run_ingestion_once(
                     &mut report,
                 )
                 .await?;
+                if report.items_seen == seen && report.feed_errors == errors {
+                    report.empty_searches.push(format!(
+                        "\"{}\" ({})",
+                        search.query,
+                        crate::i18n::language_name(&search.language)
+                    ));
+                }
             }
         }
     }
@@ -276,7 +287,21 @@ async fn ingest_feed(
 
     // Bound per-feed work so one large feed cannot monopolize a manual run.
     // Article extraction remains sequential for now; the cap keeps latency predictable.
-    for item in parse_feed_items(&xml).into_iter().take(20) {
+    // Google orders by relevance and gives up to 100, so without this the 20 read can be
+    // old or off-topic while newer on-topic ones are never reached.
+    let mut items = parse_feed_items(&xml);
+    items.sort_by_cached_key(|item| {
+        let when = item
+            .published_at
+            .as_deref()
+            .and_then(dates::sort_timestamp)
+            .unwrap_or(0);
+        (
+            !is_on_topic(keywords, &item.title_clean, None),
+            std::cmp::Reverse(when),
+        )
+    });
+    for item in items.into_iter().take(20) {
         report.items_seen += 1;
         let feed_base = match url::Url::parse(feed_url) {
             Ok(base) => base,
@@ -323,13 +348,12 @@ async fn ingest_feed(
             Some(found) => Some(found),
             None => db.canonical_item_by_hash(&crate::db::url_hash(&absolute_item_url))?,
         };
-        if let Some((_, _, true)) = known {
-            if let Some(niche) = niche {
-                db.link_item_to_niche(
-                    &crate::db::url_hash(&canonical_url),
-                    &niche.id,
-                    discovered_via,
-                )?;
+        if let Some((id, _, true)) = known {
+            // By its own hash: it may be saved under the Google link.
+            if let Some(niche) = niche
+                && let Some(hash) = db.canonical_item_hash(id)?
+            {
+                db.link_item_to_niche(&hash, &niche.id, discovered_via)?;
             }
             report.duplicates_skipped += 1;
             continue;
@@ -496,14 +520,30 @@ pub fn topic_keywords(niche: &Niche) -> Vec<String> {
 }
 
 /// True when the headline or the opening of the story mentions one of `keywords`
-/// (lowercase, from [`niche_keywords`]). No keywords means every story is on topic.
+/// (lowercase, from [`niche_keywords`]). A phrase also counts when the headline has all
+/// its words in another order. No keywords means every story is on topic.
 pub fn is_on_topic(keywords: &[String], title: &str, text: Option<&str>) -> bool {
     if keywords.is_empty() {
         return true;
     }
     let opening: String = text.unwrap_or("").chars().take(2000).collect();
-    let haystack = format!("{title}\n{opening}").to_lowercase();
-    keywords.iter().any(|k| haystack.contains(k.as_str()))
+    let title = plain_letters(&title.to_lowercase());
+    let opening = plain_letters(&opening.to_lowercase());
+    keywords.iter().any(|k| {
+        let k = plain_letters(k);
+        title.contains(&k)
+            || opening.contains(&k)
+            || (k.contains(' ') && k.split_whitespace().all(|word| title.contains(word)))
+    })
+}
+
+/// Bengali য়, ড় and ঢ় can be typed as one character or as a letter plus a dot, and look
+/// the same. Writes them one way and drops invisible joiners, so both compare equal.
+fn plain_letters(text: &str) -> String {
+    text.replace('\u{9df}', "\u{9af}\u{9bc}")
+        .replace('\u{9dc}', "\u{9a1}\u{9bc}")
+        .replace('\u{9dd}', "\u{9a2}\u{9bc}")
+        .replace(['\u{200c}', '\u{200d}'], "")
 }
 
 /// Google sometimes refuses a burst of link lookups; one more try after a pause usually
@@ -664,6 +704,18 @@ mod tests {
         let jobs = niche(&["নিয়োগ", "job circular, বিসিএস"]);
         assert!(on_topic(&jobs, "শিক্ষক নিয়োগ নীতিমালায় পরিবর্তন", None));
         assert!(on_topic(&jobs, "Update", Some("The Job Circular is out")));
+        // The same word typed with the one-character and the two-character letter.
+        assert!(on_topic(
+            &niche(&["নি\u{9df}োগ"]),
+            "শিক্ষক নি\u{9af}\u{9bc}োগ",
+            None
+        ));
+        assert!(on_topic(&jobs, "New circular for a bank job", None));
+        assert!(!on_topic(
+            &jobs,
+            "Budget",
+            Some("A circular on a new job rule")
+        ));
         assert!(on_topic(&jobs, "৫০তম বিসিএসের ফল", None));
         assert!(!on_topic(
             &jobs,

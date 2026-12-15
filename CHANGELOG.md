@@ -4,6 +4,23 @@ All notable changes to Syndicate. Dates are when the work landed locally.
 
 ## Unreleased
 
+### 2026-12-15: Finding a niche's articles
+
+**Added**
+
+- Article Library: a button per niche with its story count, and **Newest** / **Newly Found**
+  sorting. Stories appear while a search is still running.
+- The search result names the terms Google News has no stories for.
+
+**Fixed**
+
+- A search reads the newest on-topic results first, not the first 20 in Google's order,
+  which were often months old or off-topic.
+- Topic keywords match Bengali letters typed either way (one character, or letter plus dot),
+  and a phrase matches a headline that has all its words in another order.
+- A story saved under its Google link is linked to other niches that find it, and a story
+  taken out by one niche's site block comes back when another niche finds it.
+
 ### 2026-12-15: Screen layout, article tools, blocked sites, model choice
 
 **Added**
