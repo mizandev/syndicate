@@ -82,11 +82,12 @@ pub fn summary_to_plain_text(value: &str) -> String {
 /// Parses RSS `<item>` or Atom `<entry>` nodes into normalized `ParsedFeedItem` entries.
 pub fn parse_feed_items(xml: &str) -> Vec<ParsedFeedItem> {
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
 
     let mut items = Vec::new();
     let mut in_item = false;
     let mut current_tag = String::new();
+    // Text of the open element. The reader hands it over in pieces, split at each `&amp;`.
+    let mut text = String::new();
 
     let mut title = String::new();
     let mut link = String::new();
@@ -100,9 +101,23 @@ pub fn parse_feed_items(xml: &str) -> Vec<ParsedFeedItem> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).to_lowercase();
+                let name = e.name().as_ref().to_lowercase();
+                if in_item {
+                    append_field(
+                        &current_tag,
+                        std::mem::take(&mut text).trim(),
+                        &mut title,
+                        &mut link,
+                        &mut guid,
+                        &mut pub_date,
+                        &mut source,
+                        &mut summary,
+                    );
+                }
                 if name == "item" || name == "entry" {
                     in_item = true;
+                    text.clear();
+                    current_tag.clear();
                     title.clear();
                     link.clear();
                     guid.clear();
@@ -113,38 +128,44 @@ pub fn parse_feed_items(xml: &str) -> Vec<ParsedFeedItem> {
                 } else if in_item {
                     current_tag = name.clone();
                     if name == "source" {
-                        for attr in e.attributes().flatten() {
-                            if attr.key.as_ref() == b"url" {
-                                source_url = String::from_utf8_lossy(&attr.value).into_owned();
-                            }
+                        if let Some(value) = attribute(e, "url") {
+                            source_url = value;
                         }
                     }
                     if name == "link" && link.is_empty() {
-                        for attr in e.attributes().flatten() {
-                            if attr.key.as_ref() == b"href" {
-                                link = String::from_utf8_lossy(&attr.value).into_owned();
-                            }
+                        if let Some(value) = attribute(e, "href") {
+                            link = value;
                         }
                     }
                 }
             }
             Ok(Event::Empty(ref e)) => {
-                if in_item
-                    && String::from_utf8_lossy(e.name().as_ref()).eq_ignore_ascii_case("link")
-                    && link.is_empty()
-                {
-                    for attr in e.attributes().flatten() {
-                        if attr.key.as_ref() == b"href" {
-                            link = String::from_utf8_lossy(&attr.value).into_owned();
-                        }
+                if in_item && e.name().as_ref().eq_ignore_ascii_case("link") && link.is_empty() {
+                    if let Some(value) = attribute(e, "href") {
+                        link = value;
                     }
                 }
             }
-            Ok(Event::Text(e)) if in_item => {
-                if let Ok(text) = e.unescape() {
+            Ok(Event::Text(e)) if in_item => text.push_str(e.as_ref()),
+            Ok(Event::CData(e)) if in_item => text.push_str(e.as_ref()),
+            Ok(Event::GeneralRef(e)) if in_item => match e.resolve_char_ref() {
+                Ok(Some(character)) => text.push(character),
+                _ => match quick_xml::escape::resolve_predefined_entity(e.as_ref()) {
+                    Some(known) => text.push_str(known),
+                    // An HTML entity such as &nbsp;: kept for the HTML step to read.
+                    None => {
+                        text.push('&');
+                        text.push_str(e.as_ref());
+                        text.push(';');
+                    }
+                },
+            },
+            Ok(Event::End(ref e)) => {
+                let name = e.name().as_ref().to_lowercase();
+                if in_item {
                     append_field(
                         &current_tag,
-                        text.as_ref(),
+                        std::mem::take(&mut text).trim(),
                         &mut title,
                         &mut link,
                         &mut guid,
@@ -153,22 +174,6 @@ pub fn parse_feed_items(xml: &str) -> Vec<ParsedFeedItem> {
                         &mut summary,
                     );
                 }
-            }
-            Ok(Event::CData(e)) if in_item => {
-                let text = String::from_utf8_lossy(e.as_ref());
-                append_field(
-                    &current_tag,
-                    &text,
-                    &mut title,
-                    &mut link,
-                    &mut guid,
-                    &mut pub_date,
-                    &mut source,
-                    &mut summary,
-                );
-            }
-            Ok(Event::End(ref e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).to_lowercase();
                 if name == "item" || name == "entry" {
                     in_item = false;
                     if !link.trim().is_empty()
@@ -207,6 +212,20 @@ pub fn parse_feed_items(xml: &str) -> Vec<ParsedFeedItem> {
     items
 }
 
+/// An attribute's value with entities such as `&amp;` resolved, or as written when it
+/// holds one XML does not know.
+fn attribute(element: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<String> {
+    element
+        .attributes()
+        .flatten()
+        .find(|attr| attr.key.as_ref() == name)
+        .map(|attr| {
+            quick_xml::escape::unescape(&attr.value)
+                .unwrap_or(std::borrow::Cow::Borrowed(&attr.value))
+                .into_owned()
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn append_field(
     tag: &str,
@@ -240,6 +259,30 @@ fn append_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_text_and_links_whole_around_entities() {
+        let items = parse_feed_items(
+            r#"<rss><channel><item>
+                <title>Jobs &amp; Careers &#8211; R&amp;D <![CDATA[<b>now</b>]]></title>
+                <link>https://example.com/a?x=1&amp;y=2&amp;z=3</link>
+                <source url="https://example.com/?a=1&amp;b=2">Example</source>
+                <description>&lt;p&gt;One&nbsp;two&lt;/p&gt;</description>
+            </item></channel></rss>"#,
+        );
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title_raw, "Jobs & Careers \u{2013} R&D <b>now</b>");
+        assert_eq!(items[0].link, "https://example.com/a?x=1&y=2&z=3");
+        assert_eq!(
+            items[0].source_url.as_deref(),
+            Some("https://example.com/?a=1&b=2")
+        );
+        assert_eq!(items[0].summary.as_deref(), Some("<p>One&nbsp;two</p>"));
+        let atom = parse_feed_items(
+            r#"<feed><entry><title>A</title><link href="https://example.com/?a=1&amp;b=2"/></entry></feed>"#,
+        );
+        assert_eq!(atom[0].link, "https://example.com/?a=1&b=2");
+    }
 
     #[test]
     fn strips_html_from_feed_summaries() {

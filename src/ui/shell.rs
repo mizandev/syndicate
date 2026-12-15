@@ -1516,6 +1516,7 @@ impl Render for SyndicateShell {
                                         cx,
                                     ))
                                     .child(self.settings_panel.clone())
+                                    .child(views::render_about(cx))
                                     .into_any_element()
                                 }
                             }),

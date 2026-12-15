@@ -1506,3 +1506,15 @@ pub fn render_app_settings(
                 .child(note_text("Images and cards are kept in the media folder next to it. Back up this folder (including vault.key) to move Syndicate to another PC.", cx)),
         )
 }
+
+/// Version, author, what the app connects to, and licences. Last on the Settings screen.
+pub fn render_about(cx: &App) -> impl IntoElement {
+    section_panel("About Syndicate", cx)
+                .child(note_text(
+                    concat!("Version ", env!("CARGO_PKG_VERSION"), ", by ", env!("CARGO_PKG_AUTHORS")),
+                    cx,
+                ))
+                .child(note_text("Syndicate finds news in the niches you choose, writes Facebook posts with free AI, designs a branded card for each one, and publishes to your Pages after you approve.", cx))
+                .child(note_text("Your library, keys and Page tokens stay on this PC, with keys and tokens encrypted. The app connects only to the services it uses: Google News and news sites, the AI providers you add, Google Fonts when you pick one, and Facebook.", cx))
+                .child(note_text("Free software under the GNU General Public License v3.0, with no warranty. Built with Rust, GPUI Kit and SQLite. Bundled fonts: UN Bangla (UNDP Bangladesh) and Noto (Google), under the SIL Open Font License 1.1.", cx))
+}

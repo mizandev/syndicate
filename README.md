@@ -95,6 +95,35 @@ cargo run --release
 The app is then at `target\release\syndicate.exe`. Microsoft Edge (built into Windows) or
 Google Chrome must be installed for card rendering.
 
+## About the project
+
+Running a Facebook Page around one subject means checking many news sites, spotting the same
+story told five ways, rewriting it, making an image and crediting the sources, every day.
+The services that do this usually charge monthly and keep your Page access on their servers.
+Syndicate does that work on your own PC with free tools, and leaves the decision to publish
+with you.
+
+Four ideas shape it:
+
+- **You approve every post.** Automation finds, drafts and schedules. It never posts
+  something you have not approved.
+- **Sources get credit.** Posts name the outlets that reported the story, and link to them.
+- **Your data is yours.** The library, keys and Page tokens stay on your PC, and keys and
+  tokens are encrypted.
+- **Language is not an afterthought.** Bengali and other non-Latin scripts are searched,
+  written and drawn properly.
+
+Syndicate is version 0.1.0 and in active development. It publishes to Facebook Pages only,
+and is built and tested on Windows. It is not affiliated with Meta or Google.
+
+Please check each draft against its source before approving it: AI can get facts wrong. You
+are responsible for what your Page publishes, including the rights to photos you reuse.
+
+## Author
+
+Syndicate is designed and maintained by **Mizan@mizandev**. It grew out of Echosphere, an
+earlier web-based version of the same idea.
+
 ## Documentation
 
 - [User Guide](docs/USER_GUIDE.md): first run, free keys, Facebook tokens, daily use, troubleshooting
@@ -117,9 +146,11 @@ Two environment variables help when developing:
 - `SYNDICATE_START_ROUTE` opens a screen at launch: `overview`, `niches`, `review`, `brand`,
   `ai` or `facebook`.
 
-Built with [GPUI Kit](https://gpui-kit.com/) (`gpui-kit = "0.12.0"`).
+Built with [GPUI Kit](https://gpui-kit.com/) (`gpui-kit = "1.0.0"`).
 
 ## License
+
+Copyright (C) 2026 Mizan@mizandev.
 
 Syndicate is free software under the [GNU General Public License v3.0](LICENSE)
 (`GPL-3.0-only`). Bundled fonts keep their own licence, the SIL Open Font License 1.1:

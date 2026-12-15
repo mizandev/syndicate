@@ -1,7 +1,7 @@
 # AGENTS.md — Syndicate
 
 ## Overview
-**Syndicate** is a native, zero-cost Rust desktop workstation powered by **GPUI Kit (`gpui-kit = "0.12.0"`)** and **local SQLite (`rusqlite`)** for curating niche interests and publishing them to **Facebook Pages**.
+**Syndicate** is a native, zero-cost Rust desktop workstation powered by **GPUI Kit (`gpui-kit = "1.0.0"`)** and **local SQLite (`rusqlite`)** for curating niche interests and publishing them to **Facebook Pages**.
 
 Core design architecture and migration mapping from `echosphere` live in [docs/ARCHITECTURE.md](file:///c:/Users/Hello/projects/syndicate/docs/ARCHITECTURE.md).
 
@@ -18,7 +18,7 @@ Core design architecture and migration mapping from `echosphere` live in [docs/A
    - API keys (`system_secrets`) and Facebook Page tokens (`facebook_pages.token_envelope`) must use AES-GCM-256 DEK/KEK envelope encryption (`src/crypto/envelope.rs`) and never be stored in plaintext.
 
 ## GPUI Kit & Windows Build Rules
-- Depend on `gpui-kit = "0.12.0"` directly (`use gpui_kit::*;`, `use gpui_kit::component::*;`). Do not mix separate upstream `gpui` versions.
+- Depend on `gpui-kit = "1.0.0"` directly (`use gpui_kit::*;`, `use gpui_kit::component::*;`). Do not mix separate upstream `gpui` versions.
 - Always register `.with_assets(gpui_kit::assets::Assets)` on `gpui_kit::application()` and call `gpui_kit::init(cx)` before opening windows.
 - On Windows, build using the **MSVC** Rust toolchain (`x86_64-pc-windows-msvc`) with Visual Studio 2022 C++ Build Tools (MSVC + Windows SDK) and `cmake` on `PATH`.
 

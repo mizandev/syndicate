@@ -2,40 +2,44 @@
 name = "syndicate"
 version = "0.1.0"
 edition = "2024"
-description = "Zero-cost native desktop workstation for curating niche interests and publishing to Facebook Pages"
+description = "Zero-cost native desktop app studio for curating niche interests and publishing to Social Platforms"
+authors = ["Mizan@mizandev"]
 license = "GPL-3.0-only"
+readme = "README.md"
+keywords = ["facebook", "news", "rss", "desktop", "gpui"]
+publish = false
 
 [dependencies]
 # Native GPU-accelerated desktop UI framework
-gpui-kit = "0.12.0"
+gpui-kit = "1.0.0"
 
 # Local zero-cost SQLite database (bundled C SQLite + FTS5)
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 # Async runtime & HTTP client
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process", "fs", "sync"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "charset", "gzip", "brotli", "deflate"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "query", "form", "rustls", "charset", "gzip", "brotli", "deflate"] }
 
 # Serialization & configuration
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # Cryptography (v1-aes-gcm DEK/KEK envelope encryption + SHA-256)
-aes-gcm = "0.10"
-sha2 = "0.10"
-base64 = "0.22"
-rand = "0.8"
+aes-gcm = "0.11"
+sha2 = "0.11"
+base64 = "0.23"
+rand = "0.10"
 
 # Parsing & text utilities
-quick-xml = "0.37"
-scraper = "0.22"
+quick-xml = "0.42"
+scraper = "0.29"
 regex = "1"
 url = "2"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 
 # System directories, errors & logging
-directories = "5"
+directories = "6"
 anyhow = "1"
 thiserror = "2"
 tracing = "0.1"
@@ -49,11 +53,11 @@ embed-resource = "3"
 
 # Speed up GPUI Kit & rendering dependencies in debug builds (recommended by gpui-kit)
 [profile.dev.package]
-gpui-pre = { opt-level = 3 }
+gpui = { opt-level = 3 }
 gpui-component = { opt-level = 3 }
 gpui-kit = { opt-level = 3 }
 gpui-kit-assets = { opt-level = 3 }
-gpui-pre-platform = { opt-level = 3 }
+gpui_platform = { opt-level = 3 }
 taffy = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 resvg = { opt-level = 3 }

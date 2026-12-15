@@ -4,6 +4,25 @@ All notable changes to Syndicate. Dates are when the work landed locally.
 
 ## Unreleased
 
+### 2026-12-15: Crate upgrades and About
+
+**Added**
+
+- **Settings > About Syndicate**: version, author, what the app connects to, licence and fonts.
+- README: about the project, and its author. `syndicate.exe` shows its version, author and
+  copyright under Properties > Details.
+
+**Changed**
+
+- Every direct dependency is on its latest published version. Breaking upgrades: GPUI Kit
+  0.12 to 1.0, rusqlite 0.32 to 0.44, reqwest 0.12 to 0.13, aes-gcm 0.10 to 0.11, sha2 0.10
+  to 0.11, rand 0.8 to 0.10, quick-xml 0.37 to 0.42, scraper 0.22 to 0.29, base64 0.22 to
+  0.23, directories 5 to 6. Keys saved by earlier versions still decrypt (tested).
+
+**Fixed**
+
+- Feed links containing `&amp;` in an attribute are read correctly.
+
 ### 2026-12-15: Finding a niche's articles
 
 **Added**

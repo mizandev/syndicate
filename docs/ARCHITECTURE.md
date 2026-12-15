@@ -2,14 +2,14 @@
 
 > **Repository:** `c:\Users\Hello\projects\syndicate`  
 > **Source Reference:** `c:\Users\Hello\projects\echosphere`  
-> **Desktop Framework:** [GPUI Kit](https://gpui-kit.com/) (`gpui-kit = "0.12.0"`, Rust, GPU-accelerated native desktop UI)  
+> **Desktop Framework:** [GPUI Kit](https://gpui-kit.com/) (`gpui-kit = "1.0.0"`, Rust, GPU-accelerated native desktop UI)  
 > **Operating Cost:** **\$0/month** (local-first runtime + BYO free-tier APIs / local Ollama)
 
 ---
 
 ## 1. Design Goals
 
-**Syndicate** evolves the core content ingestion, AI transformation, visual branding, and Facebook publishing mechanics of **Echosphere** into a **cross-platform desktop application** written in **Rust** with **GPUI Kit (`gpui-kit = "0.12.0"`)**.
+**Syndicate** evolves the core content ingestion, AI transformation, visual branding, and Facebook publishing mechanics of **Echosphere** into a **cross-platform desktop application** written in **Rust** with **GPUI Kit (`gpui-kit = "1.0.0"`)**.
 
 Core principles:
 1. **Zero ongoing infrastructure cost (\$0 stack)**:
@@ -29,7 +29,7 @@ Core principles:
 
 | Concern | Echosphere (Cloud) | Syndicate (Desktop, \$0) |
 | :--- | :--- | :--- |
-| **UI Layer** | React + Tailwind + Vite | **Rust + `gpui-kit` (`0.12.0`)** (`gpui_kit::component` + `gpui`) |
+| **UI Layer** | React + Tailwind + Vite | **Rust + `gpui-kit` (`1.0.0`)** (`gpui_kit::component` + `gpui`) |
 | **Database** | Cloudflare D1 (30 tables) | **Local SQLite (`rusqlite`, WAL, FTS5)** (13 tables) |
 | **Media & Brand Assets** | Cloudflare R2 + public URLs | **Local Media Store** + direct Facebook multipart binary uploads |
 | **Web Fetching & Bypass** | Direct Edge `fetch` + Browserless + Render `impers` | **Direct `reqwest`** + **local headless Edge/Chrome** fallback |

@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use rand::RngCore;
 
 pub const MASTER_KEY_ENV: &str = "SYNDICATE_MASTER_KEY";
 pub const MASTER_KEY_FILE: &str = "vault.key";
@@ -46,8 +45,7 @@ pub fn resolve_master_key(data_dir: &Path) -> Result<(String, MasterKeySource)> 
     }
     std::fs::create_dir_all(data_dir)
         .with_context(|| format!("failed to create {}", data_dir.display()))?;
-    let mut raw = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut raw);
+    let raw: [u8; 32] = rand::random();
     let key = BASE64.encode(raw);
     // create_new: never overwrite a key another process wrote in the meantime,
     // because that would orphan every secret encrypted with it.

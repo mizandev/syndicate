@@ -1,7 +1,7 @@
 // Release builds are a GUI app with no console window; debug builds keep the console for logs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! Syndicate desktop entrypoint powered by GPUI Kit (`gpui-kit = "0.12.0"`).
+//! Syndicate desktop entrypoint powered by GPUI Kit (`gpui-kit = "1.0.0"`).
 
 use gpui_kit::assets::Assets;
 use gpui_kit::*;
@@ -30,9 +30,15 @@ fn main() {
             ..Default::default()
         };
 
-        gpui_kit::open_window(window_options, cx, |window, cx| {
+        let window = gpui_kit::open_window(window_options, cx, |window, cx| {
             cx.new(|cx| SyndicateShell::new(window, cx))
+        });
+        // Without a window the process would keep running with nothing on screen.
+        cx.spawn(async move |_| {
+            window
+                .await
+                .expect("failed to open Syndicate desktop window");
         })
-        .expect("failed to open Syndicate desktop window");
+        .detach();
     });
 }
