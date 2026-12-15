@@ -1,0 +1,22 @@
+# The documentation site, made with mdBook from the Markdown files in docs/.
+# To look at it: mdbook serve site --open
+[book]
+title = "Syndicate"
+description = "Find news in your niche, write Facebook posts with free AI, and publish after you approve."
+authors = ["Mizan@mizandev"]
+language = "en"
+src = "../docs"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+theme = "theme"
+additional-css = ["theme/syndicate.css"]
+site-url = "/syndicate/"
+git-repository-url = "https://github.com/mizandev/syndicate"
+edit-url-template = "https://github.com/mizandev/syndicate/edit/main/docs/{path}"
+
+[output.html.search]
+limit-results = 15

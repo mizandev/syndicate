@@ -16,6 +16,8 @@ The first public version.
   with the app and Windows versions filled in; Open Logs Folder shows the log files.
 - Daily log files in the data folder's `logs`, kept for 14 days, with keys and tokens hidden.
 - Project board, roadmap, devlog and decision records in `docs/`.
+- Documentation website with search tips, questions and answers and use cases, and a form to
+  share how you use Syndicate.
 - Downloads on GitHub, and the `syndicates` package on crates.io.
 
 **Fixed**

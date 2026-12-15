@@ -1,0 +1,4 @@
+/* Long tables scroll by themselves, so the page doesn't on a phone. */
+.content table { display: block; overflow-x: auto; width: fit-content; max-width: 100%; }
+.content img { border-radius: 6px; }
+.content p[align="center"] { text-align: center; }

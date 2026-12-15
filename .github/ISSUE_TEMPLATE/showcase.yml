@@ -1,0 +1,42 @@
+name: Share how you use Syndicate
+description: Your Page, your setup, and what changed
+title: "Story: "
+labels: ["showcase", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: This form is public. Leave out keys, tokens and anything private.
+  - type: textarea
+    id: page
+    attributes:
+      label: What is your Page about, and who reads it?
+      description: Add a link to the Page if you like.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: How do you use Syndicate?
+      description: Languages, number of niches, how you review posts, automation on or off.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What changed?
+      description: For example time spent, posts per week or reach, before and after. A rough answer is fine, and so is "nothing".
+  - type: textarea
+    id: problems
+    attributes:
+      label: What doesn't work well?
+  - type: input
+    id: credit
+    attributes:
+      label: Name to show with your story
+      description: Leave empty to stay anonymous on the website.
+  - type: checkboxes
+    id: permission
+    attributes:
+      label: Permission
+      options:
+        - label: You may publish this story, shortened if needed, in Syndicate's documentation.

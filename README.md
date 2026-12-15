@@ -135,8 +135,12 @@ earlier web-based version of the same idea.
 
 ## Documentation
 
+The guides are also a website: **[mizandev.github.io/syndicate](https://mizandev.github.io/syndicate/)**.
+
 - [User Guide](docs/USER_GUIDE.md): first run, free keys, Facebook tokens, daily use, troubleshooting
 - [Settings Reference](docs/SETTINGS.md): every setting and what it changes
+- [Search tips](docs/SEARCH_TIPS.md), [questions and answers](docs/FAQ.md) and [use cases](docs/USE_CASES.md)
+- [How people use it](docs/COMMUNITY.md), and how to share your own story
 - [Architecture](docs/ARCHITECTURE.md): how the code is organised
 - [Changelog](CHANGELOG.md)
 - [Roadmap](docs/project/ROADMAP.md) and [board](docs/project/BOARD.md): what is planned and in progress
