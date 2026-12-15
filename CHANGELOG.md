@@ -4,6 +4,10 @@ All notable changes to Syndicate. Dates are when the work landed locally.
 
 ## Unreleased
 
+## 0.5.0 (2026-12-15)
+
+Replaces the 0.1.0 placeholder version. Everything below was built up to this point.
+
 ### 2026-12-15: Crate upgrades and About
 
 **Added**

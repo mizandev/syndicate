@@ -113,7 +113,7 @@ Four ideas shape it:
 - **Language is not an afterthought.** Bengali and other non-Latin scripts are searched,
   written and drawn properly.
 
-Syndicate is version 0.1.0 and in active development. It publishes to Facebook Pages only,
+Syndicate is version 0.5.0 and in active development. It publishes to Facebook Pages only,
 and is built and tested on Windows. It is not affiliated with Meta or Google.
 
 Please check each draft against its source before approving it: AI can get facts wrong. You
