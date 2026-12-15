@@ -67,11 +67,20 @@ uses UN Bangla, changeable in Settings.
 
 Read the **[User Guide](docs/USER_GUIDE.md)**. In short:
 
-1. Build and run the app (below).
+1. Download or build the app (below).
 2. **AI Providers:** add at least one free key.
 3. **Niches & Feeds:** set up a niche, its languages and search terms.
 4. **Facebook:** connect your Page with a Page access token and pick which niche it posts for.
 5. Click **Search Now**, then **Write Drafts**, then review and approve in **Post Review**.
+
+### Download
+
+Get the zip from the [latest release](https://github.com/mizandev/syndicate/releases/latest),
+unpack it and run `syndicate.exe`. Windows may say "Windows protected your PC", because the
+app isn't signed with a paid certificate: choose **More info > Run anyway** if you trust it.
+
+With Rust and the build tools below installed, `cargo install syndicates` also works. The
+package is called `syndicates`; the program it installs is `syndicate`.
 
 ### Build from source (Windows)
 

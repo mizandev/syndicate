@@ -1,0 +1,31 @@
+# https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
+# One pull request a week for small crate updates. Breaking ones come separately, because
+# they usually need code changes. Security fixes ignore the schedule and the cooldown.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Dhaka
+    cooldown:
+      # Broken or hijacked releases are usually found and pulled within days.
+      default-days: 7
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    groups:
+      small-updates:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+      timezone: Asia/Dhaka
+    labels: [dependencies]
+    groups:
+      actions:
+        patterns: ["*"]

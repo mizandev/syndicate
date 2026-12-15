@@ -1,5 +1,6 @@
 [package]
-name = "syndicate"
+# `syndicate` is taken on crates.io. The library and the app keep that name, below.
+name = "syndicates"
 version = "0.5.0"
 # The Rust language edition, not a release year. 2024 is the newest one the compiler accepts.
 edition = "2024"
@@ -10,7 +11,25 @@ readme = "README.md"
 keywords = ["facebook", "news", "rss", "desktop", "gpui"]
 # Settings > Help and Feedback opens this repository's issue forms.
 repository = "https://github.com/mizandev/syndicate"
-publish = false
+publish = ["crates-io"]
+# Only these files go into a crates.io package. The list is needed: Cargo can't read the
+# .gitignore rules of a SHA-256 repository, so without it private notes would be included.
+include = [
+    "/src/**",
+    "/migrations/**",
+    "/assets/**",
+    "/build.rs",
+    "/LICENSE",
+    "/README.md",
+    "/CHANGELOG.md",
+]
+
+[lib]
+name = "syndicate"
+
+[[bin]]
+name = "syndicate"
+path = "src/main.rs"
 
 [dependencies]
 # Native GPU-accelerated desktop UI framework

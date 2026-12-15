@@ -12,7 +12,6 @@ Make sure what is built works with real accounts and a real library.
 
 ## Next: 0.6, ready for other people
 
-- Source code and issue forms on GitHub (SYN-006)
 - A download for every version (SYN-007)
 - Current screenshots and a documentation site (SYN-008, SYN-009)
 - The User Guide inside the app (SYN-010)

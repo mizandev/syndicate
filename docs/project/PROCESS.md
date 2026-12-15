@@ -80,20 +80,43 @@ Versions are `0.minor.patch`: minor for new features, patch for fixes.
 
 1. Everything for the version is in Done, and the checks in `AGENTS.md` pass.
 2. Set `version` in `Cargo.toml`, and rename Unreleased in the changelog to the version and date.
-3. Try the release build: `cargo run --release`.
-4. Commit and tag, such as `v0.6.0`.
+3. Commit, push `main`, and wait for CI to pass.
+4. Tag and push the tag:
+
+   ```powershell
+   git tag -s v0.6.0 -m "Syndicate 0.6.0"
+   git push origin v0.6.0
+   ```
+
+5. The Release workflow tests, builds and drafts a release with the zip, its checksum and the
+   changelog section. Download the zip, run it, then click **Publish release** on the draft.
+
+To try the build without a release, use **Actions > Release > Run workflow**. Windows warns
+about the download ("Windows protected your PC") because the app isn't signed with a paid
+certificate; say so on the release page.
+
+### GitHub Packages
+
+Not used: it hosts npm, Maven, NuGet, RubyGems and container packages, and has no registry
+for Rust crates. The download belongs on the Releases page.
+
+### crates.io
+
+Clicking **Publish release** also publishes the `syndicates` package, through the Publish crate
+workflow. The first time needs the steps in [GITHUB_SETUP.md](GITHUB_SETUP.md). **A published
+version can never be deleted**, only marked as "yanked", so run the zip before you click.
+Releases marked as pre-release are not sent to crates.io.
+
+Keep the `include` list in `Cargo.toml`: Cargo can't read `.gitignore` in a SHA-256 repository,
+so without it private notes and saved news pages would be packed.
 
 ## Moving to GitHub Projects
 
 Keep the board here until the repository is on GitHub and other people report issues. Then
-use one or the other, not both: two boards go out of step. To move, with the GitHub CLI
-signed in (`gh auth login`, then `gh auth refresh -s project`):
+use one or the other, not both: two boards go out of step. The labels and
+other settings are in [GITHUB_SETUP.md](GITHUB_SETUP.md). To move, with the GitHub CLI signed in (`gh auth login`, then `gh auth refresh -s project`):
 
 ```powershell
-gh label create needs-triage --color FBCA04 --description "Not looked at yet"
-gh label create idea --color C5DEF5 --description "Possible future feature"
-gh label create user-request --color 0E8A16 --description "Asked for by a user"
-gh label create planned --color 1D76DB --description "On the board"
 gh project create --owner "@me" --title "Syndicate"
 ```
 
@@ -109,4 +132,4 @@ gh project field-create 1 --owner "@me" --name "Finished" --data-type DATE
 
 The Iteration field (sprints) and the Status columns can only be set up on the website, in
 the project's settings. Then make an issue for each open row, and replace `BOARD.md` with a
-link. Until the four labels exist, GitHub leaves them off new issues.
+link.

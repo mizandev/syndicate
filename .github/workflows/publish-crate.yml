@@ -1,0 +1,53 @@
+# Publishes the `syndicates` package on crates.io when you click "Publish release" on a
+# GitHub release. A published version can never be deleted, so it waits for that click
+# instead of running as soon as a tag is pushed.
+#
+# crates.io's Trusted Publishing is tied to this file's name and the environment below:
+# change them there too. The very first version can't use it, so while the environment has
+# a CARGO_REGISTRY_TOKEN secret, that token is used instead.
+name: Publish crate
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      HAS_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the version
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            throw "The release is $env:GITHUB_REF_NAME but Cargo.toml says $version."
+          }
+
+      # Before signing in, because the sign-in only lasts 30 minutes.
+      - name: Build the package as users will
+        run: cargo package --locked
+
+      - name: Sign in to crates.io
+        id: auth
+        if: env.HAS_TOKEN == 'false'
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.auth.outputs.token }}
+        run: cargo publish --locked --no-verify

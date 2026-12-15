@@ -6,7 +6,7 @@ works is in [PROCESS.md](PROCESS.md); the bigger picture is in [ROADMAP.md](ROAD
 - **Type:** Feature, Bug, Idea, Chore, Docs. **Size:** S (under 2 hours), M (about a day),
   L (several days; split it before starting).
 - **Est / Actual** are hours of your time. **Started / Finished** are dates.
-- Next free number: **SYN-023**
+- Next free number: **SYN-027**
 
 ## Current sprint
 
@@ -18,7 +18,6 @@ Dates: _start_ to _end_
 
 | ID | Type | Task | Size | Est | Started |
 | --- | --- | --- | --- | --- | --- |
-| SYN-006 | Chore | Move the history to SHA-256 and push it to [GitHub](https://github.com/mizandev/syndicate) | S | | 2026-12-15 |
 
 ## Review / test
 
@@ -28,6 +27,10 @@ Built, waiting for a check on the real app or account.
 | --- | --- | --- | --- | --- | --- |
 | SYN-001 | Bug | Articles of a niche don't show up in the library | Search Now on the real library, then the niche's button | | 2026-12-15 |
 | SYN-002 | Chore | Crate upgrades, including GPUI Kit 1.0 | Saved AI keys and Page tokens still work; write a draft | | 2026-12-15 |
+| SYN-006 | Chore | Move the history to SHA-256 and push it to [GitHub](https://github.com/mizandev/syndicate) | Pushed, CI passed. Delete `syndicate-git-sha1-backup` when satisfied | | 2026-12-15 |
+| SYN-007 | Feature | Draft a GitHub release when a version is tagged | Actions > Release > Run workflow, then run the exe from the zip | | 2026-12-15 |
+| SYN-023 | Chore | Dependabot, security policy and [GitHub settings](GITHUB_SETUP.md) | Work through the settings page; a Dependabot pull request appears | | 2026-12-15 |
+| SYN-012 | Feature | Publish `syndicates` on crates.io from a GitHub release | The [first-time steps](GITHUB_SETUP.md#cratesio), then the crate page shows the version | | 2026-12-15 |
 | SYN-022 | Chore | WakaTime for Claude Code | A new Claude Code session shows up on the WakaTime dashboard | | 2026-12-15 |
 | SYN-003 | Feature | Log files, Open Logs Folder, Report a Problem | Buttons at the bottom of Settings | | 2026-12-15 |
 
@@ -39,7 +42,6 @@ Clear enough to start, most important first.
 | --- | --- | --- | --- | --- | --- |
 | SYN-004 | Bug | Fix the Google News search builder | The problems you see are listed here, and each has a test | M | |
 | SYN-005 | Chore | Publish one post to a real Facebook Page | Card, caption and first comment appear as previewed | S | |
-| SYN-007 | Feature | Build and attach `syndicate.exe` when a version is tagged | A `v*` tag produces a GitHub Release with the zip and its changelog section | M | |
 
 ## Backlog
 
@@ -51,7 +53,6 @@ Wanted, not yet clear or not yet due.
 | SYN-009 | Docs | Documentation site on GitHub Pages from `docs/` (mdBook) | M |
 | SYN-010 | Feature | User Guide inside the app, from the same Markdown file | M |
 | SYN-011 | Feature | Choose the Bengali font for reading text in the app (UN Bangla reads small) | S |
-| SYN-012 | Chore | Decide on crates.io: `publish = false` is set today, and an app is usually shipped as a download | S |
 | SYN-013 | Chore | Clear the remaining clippy suggestions, then make warnings fail CI | S |
 | SYN-014 | Docs | Retire `PHASE_STATUS.md`: this board and the changelog replace it | S |
 | SYN-015 | Feature | Warn when a new version is available on GitHub | M |
@@ -65,6 +66,9 @@ New ideas, requests and feedback, unsorted. Empty this once a week.
 | SYN-016 | Idea | App screens in Bengali and other languages | Project notes | 2026-12-14 |
 | SYN-017 | Idea | AI-made images when a story has no usable photo (free tier only) | Echosphere | 2026-12-14 |
 | SYN-018 | Idea | Publish to other social platforms | `Cargo.toml` description | 2026-12-15 |
+| SYN-024 | Idea | Offer Syndicate through `winget install` | Release planning | 2026-12-15 |
+| SYN-025 | Idea | Free code signing for open source, to avoid the Windows warning | Release planning | 2026-12-15 |
+| SYN-026 | Chore | List the licences of all crates used in the download | Release planning | 2026-12-15 |
 
 ## Done
 
