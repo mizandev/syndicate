@@ -248,7 +248,8 @@ fn newest_first(
     articles
 }
 
-fn resolve_data_dir() -> PathBuf {
+/// The folder holding the database, media, vault key and logs.
+pub fn resolve_data_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("SYNDICATE_DATA_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
     }

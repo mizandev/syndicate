@@ -130,6 +130,8 @@ earlier web-based version of the same idea.
 - [Settings Reference](docs/SETTINGS.md): every setting and what it changes
 - [Architecture](docs/ARCHITECTURE.md): how the code is organised
 - [Changelog](CHANGELOG.md)
+- [Roadmap](docs/project/ROADMAP.md) and [board](docs/project/BOARD.md): what is planned and in progress
+- [Decisions](docs/decisions/README.md): why it is built this way
 - [AGENTS.md](AGENTS.md): rules for contributors and coding agents
 
 ## Development

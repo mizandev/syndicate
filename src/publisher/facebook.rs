@@ -118,6 +118,8 @@ pub async fn fetch_page_identity(
         .query(&[("fields", "id,name"), ("access_token", page_token)])
         .send()
         .await
+        // The address holds the token, and errors are saved and shown.
+        .map_err(reqwest::Error::without_url)
         .context("failed to reach the Facebook Graph API")?;
     let status = resp.status();
     let body: serde_json::Value = resp.json().await.context("invalid Graph API JSON")?;
@@ -150,6 +152,8 @@ pub async fn validate_page_token(
         .query(&[("input_token", page_token), ("access_token", &app_token)])
         .send()
         .await
+        // The address holds the token, and errors are saved and shown.
+        .map_err(reqwest::Error::without_url)
         .context("failed to call Facebook debug_token endpoint")?;
 
     let json: serde_json::Value = resp.json().await.context("invalid debug_token JSON")?;
@@ -366,6 +370,8 @@ async fn upload_photo_bytes(
         .multipart(form)
         .send()
         .await
+        // The address holds the token, and errors are saved and shown.
+        .map_err(reqwest::Error::without_url)
         .context("failed to upload photo to Facebook Graph API")?;
 
     let status = resp.status();
@@ -387,7 +393,9 @@ async fn post_form_with_retry(
             .timeout(Duration::from_secs(30))
             .form(params)
             .send()
-            .await;
+            .await
+            // The address holds the token, and errors are saved and shown.
+            .map_err(reqwest::Error::without_url);
 
         match resp {
             Ok(r) => {

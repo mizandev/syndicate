@@ -1,0 +1,32 @@
+name: Suggest a feature
+description: Something you wish Syndicate could do
+labels: ["idea", "user-request", "needs-triage"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: The goal or the annoyance, before any solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could Syndicate help?
+  - type: dropdown
+    id: importance
+    attributes:
+      label: How much does this matter to you?
+      options:
+        - Nice to have
+        - I would use it every week
+        - I cannot use Syndicate without it
+  - type: input
+    id: version
+    attributes:
+      label: Syndicate version
+      description: At the bottom of Settings, under About Syndicate.
+  - type: input
+    id: os
+    attributes:
+      label: Windows version

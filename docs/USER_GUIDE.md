@@ -263,6 +263,7 @@ Everything is stored in one folder:
 | `syndicate.db` | All niches, articles, drafts, settings, encrypted keys and tokens |
 | `vault.key` | The key that unlocks your encrypted AI keys and Page tokens |
 | `media\` | Cached photos, rendered cards and previews |
+| `logs\` | One log file per day, kept for 14 days. Keys and tokens are hidden |
 
 To back up or move to another PC, copy the whole folder while Syndicate is closed. Keep
 `vault.key` with the database: without it, stored keys and tokens cannot be decrypted and
@@ -272,6 +273,10 @@ Advanced: set the `SYNDICATE_MASTER_KEY` environment variable to use your own va
 instead of `vault.key`, or `SYNDICATE_DATA_DIR` to keep data in another folder.
 
 ## 9. Troubleshooting
+
+If nothing below helps, use **Settings > Help and Feedback > Report a Problem**. It opens a
+form on GitHub; nothing is sent until you submit it. **Open Logs Folder** shows the files to
+attach. Look through a file first, because the form is public.
 
 | Problem | What to do |
 | --- | --- |

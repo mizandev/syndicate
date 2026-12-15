@@ -77,6 +77,8 @@ pub async fn exchange_long_lived(
         ])
         .send()
         .await
+        // The address holds the token, and errors are saved and shown.
+        .map_err(reqwest::Error::without_url)
         .context("failed to reach Facebook")?;
     let status = resp.status();
     let body: serde_json::Value = resp.json().await.context("invalid Graph API JSON")?;
@@ -114,6 +116,8 @@ pub async fn managed_pages(
         ])
         .send()
         .await
+        // The address holds the token, and errors are saved and shown.
+        .map_err(reqwest::Error::without_url)
         .context("failed to reach Facebook")?;
     let status = resp.status();
     let body: serde_json::Value = resp.json().await.context("invalid Graph API JSON")?;
@@ -214,6 +218,8 @@ pub async fn verify_app(graph_version: &str, app_id: &str, app_secret: &str) -> 
         ])
         .send()
         .await
+        // The address holds the token, and errors are saved and shown.
+        .map_err(reqwest::Error::without_url)
         .context("failed to reach Facebook")?;
     let status = resp.status();
     let body: serde_json::Value = resp.json().await.context("invalid Graph API JSON")?;

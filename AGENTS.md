@@ -36,6 +36,13 @@ Core design architecture and migration mapping from `echosphere` live in [docs/A
 - Do not stage, commit, amend, stash, switch or create branches, merge, rebase, reset, discard changes, tag, push or open pull requests unless the user asks for that step in the current request. One request does not cover later ones.
 - Read-only commands (`git status`, `git diff`, `git log`, `git show`, `git blame`) are fine.
 
+## Project Tracking
+- `docs/project/BOARD.md` lists all work; `docs/project/PROCESS.md` explains it. Before starting a task, find its row or add one with the next free number, and move it to In progress with today's date.
+- When the work is built and tests pass, move the row to Review / test and say what the user should check. Only the user moves rows to Done.
+- Add two or three lines to today's `docs/devlog/YYYY-MM-DD.md`: what changed, why, and what went wrong. Add a line under Unreleased in `CHANGELOG.md` if users will notice.
+- Record choices that are expensive to reverse in `docs/decisions/`.
+- Leave Est and Actual hours to the user; never invent them. Put problems and ideas you notice along the way in the Inbox instead of fixing them unasked.
+
 ## Verification Commands
 ```powershell
 cargo fmt --all --check

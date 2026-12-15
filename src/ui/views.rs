@@ -1507,6 +1507,51 @@ pub fn render_app_settings(
         )
 }
 
+/// Log files and GitHub issue forms.
+#[derive(Debug, Clone, Copy)]
+pub enum HelpAction {
+    OpenLogs,
+    Send(crate::feedback::Feedback),
+}
+
+pub fn render_help(
+    on_action: impl Fn(HelpAction, &mut Window, &mut App) + Clone + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    use crate::feedback::Feedback;
+    let buttons = [
+        (
+            "report-problem",
+            IconName::TriangleAlert,
+            "Report a Problem",
+            HelpAction::Send(Feedback::Problem),
+        ),
+        (
+            "suggest-feature",
+            IconName::Plus,
+            "Suggest a Feature",
+            HelpAction::Send(Feedback::Feature),
+        ),
+        (
+            "open-logs",
+            IconName::FolderOpen,
+            "Open Logs Folder",
+            HelpAction::OpenLogs,
+        ),
+    ];
+    section_panel("Help and Feedback", cx)
+        .child(note_text("Report a Problem and Suggest a Feature open a form on GitHub with your Syndicate and Windows versions filled in. Nothing is sent until you submit it there, and you need a free GitHub account.", cx))
+        .child(note_text("Logs stay on this PC for 14 days. To help with a problem, drag the latest file into the form. Keys and tokens are hidden in logs, but search addresses and file paths are not, so look through the file first: the form is public.", cx))
+        .child(h_flex().gap_2().flex_wrap().children(buttons.map(|(id, icon, label, action)| {
+            let act = on_action.clone();
+            Button::new(id)
+                .small()
+                .icon(icon)
+                .label(label)
+                .on_click(move |_, window, cx| act(action, window, cx))
+        })))
+}
+
 /// Version, author, what the app connects to, and licences. Last on the Settings screen.
 pub fn render_about(cx: &App) -> impl IntoElement {
     section_panel("About Syndicate", cx)

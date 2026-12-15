@@ -4,6 +4,18 @@ All notable changes to Syndicate. Dates are when the work landed locally.
 
 ## Unreleased
 
+**Added**
+
+- **Settings > Help and Feedback**: Report a Problem and Suggest a Feature open a GitHub form
+  with the app and Windows versions filled in; Open Logs Folder shows the log files.
+- Daily log files in the data folder's `logs`, kept for 14 days, with keys and tokens hidden.
+- Project board, roadmap, devlog and decision records in `docs/`.
+
+**Fixed**
+
+- When Facebook can't be reached, the error no longer includes the request's address, which
+  could contain the Page token.
+
 ## 0.5.0 (2026-12-15)
 
 Replaces the 0.1.0 placeholder version. Everything below was built up to this point.

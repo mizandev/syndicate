@@ -316,6 +316,35 @@ impl SyndicateShell {
         self.refresh_snapshot(cx);
     }
 
+    fn help_action(&mut self, action: views::HelpAction, cx: &mut Context<Self>) {
+        match action {
+            views::HelpAction::OpenLogs => {
+                let dir = crate::logging::logs_dir(&self.core.data_dir);
+                self.status_note = match std::fs::create_dir_all(&dir) {
+                    Ok(()) => {
+                        cx.open_with_system(&dir);
+                        None
+                    }
+                    Err(error) => Some(format!("Could not open the logs folder: {error}").into()),
+                };
+            }
+            views::HelpAction::Send(kind) => {
+                let os = crate::feedback::os_version();
+                match crate::feedback::issue_url(crate::feedback::REPOSITORY, kind, &os) {
+                    Some(url) => cx.open_url(&url),
+                    None => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(format!(
+                            "Syndicate {}\n{os}",
+                            env!("CARGO_PKG_VERSION")
+                        )));
+                        self.status_note = Some("This build has no GitHub address yet, so your Syndicate and Windows versions were copied to the clipboard instead.".into());
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
     fn article_action(&mut self, action: views::ArticleAction, cx: &mut Context<Self>) {
         use views::ArticleAction;
         match action {
@@ -1516,6 +1545,17 @@ impl Render for SyndicateShell {
                                         cx,
                                     ))
                                     .child(self.settings_panel.clone())
+                                    .child(views::render_help(
+                                        {
+                                            let view = cx.entity().downgrade();
+                                            move |action, _, cx| {
+                                                let _ = view.update(cx, |this, cx| {
+                                                    this.help_action(action, cx)
+                                                });
+                                            }
+                                        },
+                                        cx,
+                                    ))
                                     .child(views::render_about(cx))
                                     .into_any_element()
                                 }

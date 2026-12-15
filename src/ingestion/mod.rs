@@ -236,6 +236,12 @@ pub async fn run_ingestion_once(
         .await?;
     }
 
+    tracing::info!(
+        feeds = report.feeds_checked,
+        feed_errors = report.feed_errors,
+        seen = report.items_seen,
+        "search finished"
+    );
     Ok(report)
 }
 

@@ -8,6 +8,8 @@ authors = ["Mizan@mizandev"]
 license = "GPL-3.0-only"
 readme = "README.md"
 keywords = ["facebook", "news", "rss", "desktop", "gpui"]
+# Settings > Help and Feedback opens this repository's issue forms.
+repository = "https://github.com/mizandev/syndicate"
 publish = false
 
 [dependencies]
@@ -45,6 +47,7 @@ anyhow = "1"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
 dom_smoothie = "0.20.0"
 dotenvy = "0.15"
 
